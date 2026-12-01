@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia'
 import { onMounted, onUnmounted } from 'vue'
+import BgmPlayer from './components/BgmPlayer.vue'
 import DevPanel from './components/DevPanel.vue'
 import ManualExciter from './components/ManualExciter.vue'
 import ResourcePanel from './components/ResourcePanel.vue'
@@ -125,6 +126,7 @@ function handleImport(text: string): void {
       </p>
       <p class="muted">首版终局为「点燃第一颗恒星」；本原型仅覆盖最小可玩循环。</p>
       <p class="muted">关闭自动保存后，仅在手动保存时写入进度；导出存档不会覆盖本地存档。</p>
+      <BgmPlayer />
     </footer>
   </div>
 </template>
