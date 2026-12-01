@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 
 const DEFAULT_VOLUME = 0.3
 const GESTURE_EVENTS = ['pointerdown', 'keydown', 'touchstart'] as const
+const bgmSrc = `${import.meta.env.BASE_URL}bgm.mp3`
 
 const root = ref<HTMLElement | null>(null)
 const audio = ref<HTMLAudioElement | null>(null)
@@ -97,7 +98,7 @@ onUnmounted(() => {
 
 <template>
   <div ref="root" class="bgm-bar">
-    <audio ref="audio" src="/bgm.mp3" loop preload="auto"></audio>
+    <audio ref="audio" :src="bgmSrc" loop preload="auto"></audio>
     <button
       type="button"
       class="bgm-toggle"
