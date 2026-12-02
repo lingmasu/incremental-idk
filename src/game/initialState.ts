@@ -1,32 +1,17 @@
-import type { GameConfig } from '../config'
+import { PARTICLES, type ParticleId } from '../config'
 import { D, type Decimal } from '../utils/bigNumber'
 import type { GameState } from './types'
 
-export function createInitialState(config: GameConfig): GameState {
-  if (config.stages.length === 0) {
-    throw new Error('配置错误：至少需要一个阶段定义')
-  }
-
-  const resources: Record<string, Decimal> = {}
-  for (const resource of config.resources) {
-    resources[resource.id] = D(config.startingResources[resource.id] ?? 0)
-  }
-
-  const upgradeLevels: Record<string, number> = {}
-  for (const upgrade of config.upgrades) {
-    upgradeLevels[upgrade.id] = 0
-  }
-
+export function createInitialState(): GameState {
   return {
-    resources,
-    upgradeLevels,
-    stageId: config.stages[0].id,
-    stats: {
-      playTimeSeconds: 0,
-      manualExcitations: 0,
-    },
-    universeTimePlanck: D(0),
-    cosmicScale: D(1),
-    expansionTriggered: false,
+    phase: '0A',
+    resources: { energy: D(0), stringModes: D(0) },
+    upgradeLevels: { gravity: 0, spacetimeCurvature: 0, inflation: 0 },
+    particles: Object.fromEntries(PARTICLES.map(({ id }) => [id, D(0)])) as Record<ParticleId, Decimal>,
+    unlockedParticles: Object.fromEntries(PARTICLES.map(({ id }) => [id, false])) as Record<ParticleId, boolean>,
+    firstParticle: null,
+    autoCondense: false,
+    reheatProgress: D(0),
+    stats: { playTimeSeconds: 0 },
   }
 }

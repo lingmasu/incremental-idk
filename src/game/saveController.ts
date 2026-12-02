@@ -1,5 +1,6 @@
 import type { GameConfig } from '../config'
 import type { GameEngine } from './engine'
+import type { AdvancementMode, OfflineResult } from './types'
 import {
   DEFAULT_SAVE_KEY,
   parseSaveJson,
@@ -30,7 +31,7 @@ export interface SaveControllerOptions {
 
 export type RestoreOutcome =
   | { status: 'empty' }
-  | { status: 'restored'; savedAt: number }
+  | { status: 'restored'; savedAt: number; offline: OfflineResult | null; notice: string | null }
   | { status: 'failed'; code: SaveErrorCode; message: string }
 
 export type SaveOutcome =
@@ -38,11 +39,12 @@ export type SaveOutcome =
   | { ok: false; message: string }
 
 export type ImportOutcome =
-  | { ok: true; savedAt: number; persisted: boolean }
+  | { ok: true; savedAt: number; persisted: boolean; offline: OfflineResult | null; notice: string | null }
   | { ok: false; code: SaveErrorCode; message: string }
 
 interface SaveSettings {
   autoSave: boolean
+  advancementMode: AdvancementMode
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -60,6 +62,7 @@ export class SaveController {
 
   /** 自动保存开关（持久化在设置键中，与游戏存档分离） */
   autoSaveEnabled: boolean
+  advancementMode: AdvancementMode
 
   /** 最近一次成功写入本地存档的时间戳；null 表示当前进度尚未写入 */
   lastSavedAt: number | null = null
@@ -82,7 +85,10 @@ export class SaveController {
     this.settingsKey = options.settingsKey ?? SETTINGS_KEY
     this.autoSaveIntervalMs = options.autoSaveIntervalMs ?? AUTO_SAVE_INTERVAL_MS
     this.now = options.now ?? Date.now
-    this.autoSaveEnabled = this.readAutoSaveSetting()
+    const settings = this.readSettings()
+    this.autoSaveEnabled = settings.autoSave
+    this.advancementMode = settings.advancementMode
+    this.engine.setAdvancementMode(this.advancementMode)
     this.lastPersistAt = this.now()
   }
 
@@ -110,11 +116,11 @@ export class SaveController {
       return { status: 'failed', code: result.code, message: result.message }
     }
 
-    this.engine.loadState(result.state)
+    const loaded = this.applyLoadedSave(result)
     this.lastSavedAt = result.savedAt
     this.lastPersistAt = this.now()
     this.clearRestoreFailure()
-    return { status: 'restored', savedAt: result.savedAt }
+    return { status: 'restored', savedAt: result.savedAt, ...loaded }
   }
 
   /** 立即写入本地存档（手动保存或导入后按开关触发）；保存被暂停时拒绝写入。 */
@@ -138,8 +144,11 @@ export class SaveController {
    * 解除保存暂停并立即写入一次，避免确认后仍处于未保存状态。
    */
   confirmOverwriteSave(): SaveOutcome {
+    const originalFailure = this.restoreFailure
     this.clearRestoreFailure()
-    return this.saveNow()
+    const outcome = this.saveNow()
+    if (!outcome.ok) this.restoreFailure = originalFailure
+    return outcome
   }
 
   /** 读取未恢复成功的原始存档文本（用于覆盖前备份）；不存在或读取失败返回 null。 */
@@ -179,7 +188,17 @@ export class SaveController {
 
   setAutoSave(enabled: boolean): void {
     this.autoSaveEnabled = enabled
-    const settings: SaveSettings = { autoSave: enabled }
+    this.writeSettings()
+  }
+
+  setAdvancementMode(mode: AdvancementMode): void {
+    this.advancementMode = mode
+    this.engine.setAdvancementMode(mode)
+    this.writeSettings()
+  }
+
+  private writeSettings(): void {
+    const settings: SaveSettings = { autoSave: this.autoSaveEnabled, advancementMode: this.advancementMode }
     try {
       this.storage.setItem(this.settingsKey, JSON.stringify(settings))
     } catch {
@@ -205,7 +224,7 @@ export class SaveController {
     const result = parseSaveJson(text, this.config)
     if (!result.ok) return { ok: false, code: result.code, message: result.message }
 
-    this.engine.loadState(result.state)
+    const loaded = this.applyLoadedSave(result)
     this.lastPersistAt = this.now()
     this.clearRestoreFailure()
 
@@ -215,7 +234,15 @@ export class SaveController {
     }
     // 未写入本地时，当前内存状态与本地存档不一致，界面应显示为未保存
     if (!persisted) this.lastSavedAt = null
-    return { ok: true, savedAt: result.savedAt, persisted }
+    return { ok: true, savedAt: result.savedAt, persisted, ...loaded }
+  }
+
+  private applyLoadedSave(result: Extract<DeserializeResult, { ok: true }>) {
+    this.engine.loadState(result.state)
+    const offline = result.migrated ? null : this.engine.settleOffline((this.now() - result.savedAt) / 1000)
+    const completed = this.engine.completeIfAutomatic()
+    const notice = [result.notice, completed ? '已补结算第 0 阶段。' : null].filter(Boolean).join(' ') || null
+    return { offline, notice }
   }
 
   private blockSaving(code: SaveErrorCode, message: string): void {
@@ -226,15 +253,19 @@ export class SaveController {
     this.restoreFailure = null
   }
 
-  private readAutoSaveSetting(): boolean {
+  private readSettings(): SaveSettings {
+    const defaults: SaveSettings = { autoSave: true, advancementMode: 'auto' }
     try {
       const raw = this.storage.getItem(this.settingsKey)
-      if (raw === null) return true
+      if (raw === null) return defaults
       const parsed: unknown = JSON.parse(raw)
-      if (isRecord(parsed) && typeof parsed.autoSave === 'boolean') return parsed.autoSave
-      return true
+      if (!isRecord(parsed)) return defaults
+      return {
+        autoSave: typeof parsed.autoSave === 'boolean' ? parsed.autoSave : defaults.autoSave,
+        advancementMode: parsed.advancementMode === 'manual' ? 'manual' : 'auto',
+      }
     } catch {
-      return true
+      return defaults
     }
   }
 }

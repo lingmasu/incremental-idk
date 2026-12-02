@@ -3,14 +3,14 @@ import { GAME_CONFIG } from '../config'
 import { useGameStore } from '../stores/game'
 
 const store = useGameStore()
+const emit = defineEmits<{ preview: [] }>()
 </script>
 
 <template>
   <section class="card dev-card">
-    <header class="card-head">
-      <h3>开发者通道</h3>
-      <span class="tag tag-dev">?dev=1</span>
-    </header>
+    <div class="dev-row">
+      <button type="button" class="dev-button" @click="emit('preview')">预览 0A → 0B 动画</button>
+    </div>
 
     <div class="dev-row">
       <button type="button" class="dev-button" @click="store.devInject('energy', '1000')">
@@ -34,11 +34,11 @@ const store = useGameStore()
 
     <div class="dev-row">
       <button
-        v-for="stage in GAME_CONFIG.stages"
+        v-for="stage in GAME_CONFIG.stages.filter(item => item.id !== 'complete')"
         :key="stage.id"
         type="button"
         class="dev-button"
-        @click="store.devSetStage(stage.id)"
+        @click="store.devSetPhase(stage.id)"
       >
         跳到「{{ stage.name }}」
       </button>

@@ -1,148 +1,137 @@
 <script setup lang="ts">
 import type { UpgradeSnapshot } from '../game/snapshot'
+import type { UpgradeId } from '../config'
 
 defineProps<{ upgrades: UpgradeSnapshot[] }>()
+const emit = defineEmits<{ buy: [upgradeId: UpgradeId] }>()
 
-const emit = defineEmits<{ (event: 'buy', upgradeId: string): void }>()
+const icons: Record<string, string> = {
+  gravity: '◎',
+  spacetimeCurvature: '⌁',
+  strongForce: '◇',
+  inflation: '↗',
+}
 
 function buttonLabel(upgrade: UpgradeSnapshot): string {
-  if (!upgrade.unlocked) {
-    return upgrade.requiresUpgradeName
-      ? `${upgrade.requiresUpgradeName}后开放`
-      : `${upgrade.unlockStageName}解锁`
-  }
+  if (!upgrade.unlocked) return upgrade.lockReason
   if (upgrade.maxed) return '已满级'
-  return '购买'
+  if (!upgrade.canBuy) return '还需 ' + upgrade.energyShortfall + ' Eₚ'
+  return upgrade.needsTopUp ? '补齐差额并升级' : '购买'
 }
 </script>
 
 <template>
-  <section class="card shop-card">
-    <header class="card-head">
-      <h3>升级</h3>
-      <span class="muted">自动生产与手动效率</span>
-    </header>
-
-    <div class="upgrade-list">
+  <section class="upgrade-shop" aria-labelledby="upgrade-heading">
+    <h2 id="upgrade-heading" class="bar-label">升级</h2>
+    <div class="upgrade-list" role="region" aria-label="横向升级列表" tabindex="0">
       <article
         v-for="upgrade in upgrades"
         :key="upgrade.id"
         class="upgrade-item"
-        :class="{ locked: !upgrade.unlocked, maxed: upgrade.maxed }"
+        :class="{ locked: !upgrade.unlocked, available: upgrade.canBuy }"
       >
-        <div class="upgrade-info">
-          <h4>
-            {{ upgrade.name }}
-            <span class="upgrade-level">Lv.{{ upgrade.level }} / {{ upgrade.maxLevel }}</span>
-          </h4>
-          <p class="upgrade-desc">{{ upgrade.description }}</p>
-          <p class="upgrade-cost">价格：{{ upgrade.cost }} {{ upgrade.currencyName }}</p>
+        <div class="upgrade-head">
+          <span class="upgrade-icon" aria-hidden="true">{{ icons[upgrade.id] ?? '◇' }}</span>
+          <h3>{{ upgrade.name }}</h3>
+          <span class="upgrade-level">{{ upgrade.level }}/{{ upgrade.maxLevel }}</span>
         </div>
-        <button
-          class="buy-button"
-          type="button"
-          :disabled="!upgrade.canBuy"
-          @click="emit('buy', upgrade.id)"
-        >
-          {{ buttonLabel(upgrade) }}
-        </button>
+        <p class="upgrade-desc">{{ upgrade.description }}</p>
+        <div class="upgrade-actions">
+          <span class="upgrade-cost">{{ upgrade.cost }} Eₚ<span v-if="upgrade.stringCost !== '0'"> + {{ upgrade.stringCost }} 弦模</span></span>
+          <button
+            class="buy-button"
+            type="button"
+            :aria-label="upgrade.canBuy ? `购买${upgrade.name}` : undefined"
+            :disabled="!upgrade.canBuy"
+            @click="emit('buy', upgrade.id)"
+          >
+            {{ buttonLabel(upgrade) }}
+          </button>
+        </div>
       </article>
     </div>
   </section>
 </template>
 
 <style scoped>
+.upgrade-shop { min-width: 0; }
+.upgrade-shop h2 { margin: 0 0 0.45rem; }
 .upgrade-list {
   display: flex;
-  flex-direction: column;
   gap: 0.6rem;
+  overflow-x: auto;
+  padding: 1px 1px 0.38rem;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
 }
-
+.upgrade-list:focus-visible { outline-offset: -2px; }
 .upgrade-item {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  flex: 1 0 235px;
+  min-width: 0;
+  gap: 0.35rem;
+  padding: 0.57rem 0.7rem;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--bg-soft);
+}
+.upgrade-item.available { border-color: #704b3b; }
+.upgrade-item.locked { background: #0d0f15; }
+.upgrade-head,
+.upgrade-actions {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  padding: 0.8rem 0.9rem;
-  border-radius: var(--radius-sm);
+  gap: 0.45rem;
+}
+.upgrade-head h3 { margin: 0; font-size: 0.88rem; }
+.locked h3 { color: #a6a4ab; }
+.upgrade-icon {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
   border: 1px solid var(--border);
-  background: rgba(255, 255, 255, 0.02);
-  transition:
-    border-color 160ms ease,
-    background 160ms ease;
-}
-
-.upgrade-item:hover {
-  border-color: rgba(110, 168, 255, 0.35);
-  background: rgba(110, 168, 255, 0.05);
-}
-
-.upgrade-item.locked {
-  opacity: 0.45;
-}
-
-.upgrade-item.maxed {
-  border-color: rgba(87, 214, 162, 0.35);
-}
-
-.upgrade-info {
-  min-width: 0;
-}
-
-.upgrade-info h4 {
-  display: flex;
-  align-items: baseline;
-  gap: 0.5rem;
-  margin: 0 0 0.25rem;
+  border-radius: 4px;
+  background: #1b1920;
+  color: var(--accent);
   font-size: 1rem;
 }
-
-.upgrade-level {
-  font-size: 0.75rem;
-  font-weight: 400;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-
+.locked .upgrade-icon { color: var(--muted); }
+.upgrade-level { margin-left: auto; font: 0.71rem var(--mono); color: var(--muted); }
 .upgrade-desc {
-  margin: 0 0 0.3rem;
-  font-size: 0.82rem;
-  color: var(--muted);
-}
-
-.upgrade-cost {
   margin: 0;
-  font-size: 0.82rem;
-  color: var(--accent);
-  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  font-size: 0.72rem;
+  line-height: 1.4;
 }
-
+.upgrade-actions { justify-content: space-between; }
+.upgrade-cost { color: #dfb9a8; font: 0.71rem var(--mono); overflow-wrap: anywhere; }
+.locked .upgrade-cost { color: var(--muted); }
 .buy-button {
-  flex-shrink: 0;
-  min-width: 5.5rem;
-  padding: 0.5rem 0.9rem;
-  border-radius: 999px;
-  border: 1px solid rgba(110, 168, 255, 0.4);
-  background: rgba(110, 168, 255, 0.12);
-  color: var(--text);
-  font-size: 0.85rem;
+  min-height: 25px;
+  padding: 0.18rem 0.52rem;
+  border: 1px solid #664536;
+  border-radius: 4px;
+  background: #261c1a;
+  color: var(--accent);
+  font-size: 0.69rem;
   cursor: pointer;
-  transition:
-    background 160ms ease,
-    transform 120ms ease,
-    opacity 160ms ease;
 }
-
-.buy-button:not(:disabled):hover {
-  background: rgba(110, 168, 255, 0.25);
-}
-
-.buy-button:not(:disabled):active {
-  transform: scale(0.96);
-}
-
+.buy-button:not(:disabled):hover { background: #39251e; }
 .buy-button:disabled {
-  cursor: not-allowed;
-  opacity: 0.4;
+  border-color: var(--border);
+  background: #11131a;
+  color: var(--muted);
+  cursor: default;
+}
+@media (max-width: 700px) {
+  .upgrade-item { flex-basis: 207px; }
+  .buy-button { min-height: 32px; }
+}
+@media (min-width: 701px) and (max-height: 600px) {
+  .upgrade-shop h2 { margin-bottom: 0.25rem; }
+  .upgrade-list { padding-bottom: 0.22rem; }
+  .upgrade-item { gap: 0.23rem; padding-block: 0.39rem; }
 }
 </style>

@@ -45,11 +45,6 @@ async function onFileChange(event: Event): Promise<void> {
 
 <template>
   <section class="card save-panel">
-    <header class="card-head">
-      <h3>存档</h3>
-      <span class="muted">本地存档</span>
-    </header>
-
     <label class="save-toggle">
       <input type="checkbox" :checked="autoSaveEnabled" @change="onToggle" />
       <span>自动保存（每 10 秒）</span>
@@ -77,7 +72,7 @@ async function onFileChange(event: Event): Promise<void> {
     <p v-if="!persistentStorage" class="save-error">
       当前浏览器禁止本地存储：进度无法持久化，关闭或刷新页面后会丢失。
     </p>
-    <p v-if="message" class="save-notice">{{ message }}</p>
+    <p v-if="message" class="save-notice" role="status">{{ message }}</p>
 
     <template v-if="loadError">
       <p class="save-error">{{ loadError }}</p>

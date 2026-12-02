@@ -14,7 +14,7 @@ import {
 } from '../src/game/save'
 import { AUTO_SAVE_INTERVAL_MS, SETTINGS_KEY, SaveController } from '../src/game/saveController'
 import { D, Decimal } from '../src/utils/bigNumber'
-import { makeTestConfig } from './fixtures'
+import { fillParticleBatches, makeTestConfig } from './fixtures'
 
 const config = makeTestConfig()
 
@@ -65,18 +65,15 @@ function makeSampleState() {
   const engine = new GameEngine(config)
   engine.state.resources['energy'] = D('1e1e6')
   engine.state.resources['stringModes'] = D('123.456789')
-  engine.state.upgradeLevels['spacetimeCurvature'] = 2
-  engine.state.upgradeLevels['timeCompression'] = 3
-  engine.state.stageId = 1
-  engine.state.expansionTriggered = true
-  engine.state.universeTimePlanck = D('1.25e6')
+  engine.setDevPhase('0C')
+  engine.state.upgradeLevels.inflation = 2
+  engine.state.reheatProgress = D('0.125')
   engine.state.stats.playTimeSeconds = 987.5
-  engine.state.stats.manualExcitations = 42
   return engine.state
 }
 
 describe('存档序列化', () => {
-  it('大数往返一致（含超高层级数值与宇宙时间）', () => {
+  it('大数往返一致，保留真实进度而省略派生状态', () => {
     const state = makeSampleState()
     const saved = serializeGameState(state, 111)
     expect(saved.version).toBe(SAVE_SCHEMA_VERSION)
@@ -89,13 +86,13 @@ describe('存档序列化', () => {
     expect(result.savedAt).toBe(111)
     expect(result.state.resources['energy'].eq(state.resources['energy'])).toBe(true)
     expect(result.state.resources['stringModes'].eq(state.resources['stringModes'])).toBe(true)
-    expect(result.state.stageId).toBe(1)
-    expect(result.state.expansionTriggered).toBe(true)
-    expect(result.state.universeTimePlanck.eq('1.25e6')).toBe(true)
-    expect(result.state.upgradeLevels['spacetimeCurvature']).toBe(2)
-    expect(result.state.upgradeLevels['timeCompression']).toBe(3)
+    expect(result.state.phase).toBe('0C')
+    expect(result.state.reheatProgress.eq('0.125')).toBe(true)
+    expect(result.state.upgradeLevels).toEqual({ gravity: 1, spacetimeCurvature: 8, inflation: 2 })
     expect(result.state.stats.playTimeSeconds).toBe(987.5)
-    expect(result.state.stats.manualExcitations).toBe(42)
+    expect(saved).not.toHaveProperty('universeTimePlanck')
+    expect(saved).not.toHaveProperty('cosmicScale')
+    expect(saved).not.toHaveProperty('expansionTriggered')
   })
 
   it.each(['0', '0.0004', '123.456789', '1e308', '1e400', '1e1e6', '1e1e9'])(
@@ -163,7 +160,7 @@ describe('自动保存', () => {
     const savedBefore = harness.storage.getItem(DEFAULT_SAVE_KEY)
 
     harness.controller.setAutoSave(false)
-    expect(JSON.parse(harness.storage.getItem(SETTINGS_KEY) as string)).toEqual({ autoSave: false })
+    expect(JSON.parse(harness.storage.getItem(SETTINGS_KEY) as string)).toEqual({ autoSave: false, advancementMode: 'auto' })
 
     harness.advance(AUTO_SAVE_INTERVAL_MS * 6)
     expect(harness.controller.tickAutoSave()).toBe(false)
@@ -347,9 +344,10 @@ describe('损坏与非法存档', () => {
     ['资源非字符串', (save) => { (save.resources as Record<string, unknown>).energy = 5 }],
     ['未知资源', (save) => { (save.resources as Record<string, unknown>).plasma = '1' }],
     ['未知升级', (save) => { (save.upgradeLevels as Record<string, unknown>).hack = 1 }],
-    ['等级超上限', (save) => { (save.upgradeLevels as Record<string, unknown>).spacetimeCurvature = 99 }],
     ['等级非整数', (save) => { (save.upgradeLevels as Record<string, unknown>).spacetimeCurvature = 1.5 }],
-    ['阶段不存在', (save) => { save.stageId = 9 }],
+    ['阶段不存在', (save) => { save.phase = 'missing' }],
+    ['粒子为负', (save) => { (save.particles as Record<string, unknown>).photon = '-1' }],
+    ['伪造完成态', (save) => { save.phase = 'complete' }],
     ['时间戳为负', (save) => { save.savedAt = -5 }],
     ['统计为负', (save) => { (save.stats as Record<string, unknown>).playTimeSeconds = -1 }],
     ['版本缺失', (save) => { delete save.version }],
@@ -370,44 +368,62 @@ describe('存档版本兼容', () => {
     expect(result).toMatchObject({ ok: false, code: 'version-incompatible' })
   })
 
-  it('v1 旧存档迁移到 v2：补齐宇宙字段并映射 particles → stringModes', () => {
-    const save = JSON.parse(serializeSaveJson(new GameEngine(config).state, 1))
-    save.version = 1
-    delete save.universeTimePlanck
-    delete save.cosmicScale
-    delete save.expansionTriggered
-    save.stageId = 1
-    save.resources.particles = '77'
-    delete save.resources.stringModes
-
-    const result = deserializeSave(save, config)
-    expect(result.ok).toBe(true)
-    if (!result.ok) return
-    expect(result.state.resources['stringModes'].eq(77)).toBe(true)
-    expect(result.state.universeTimePlanck.eq(0)).toBe(true)
-    expect(result.state.cosmicScale.eq(1)).toBe(true)
-    expect(result.state.expansionTriggered).toBe(true)
+  it.each([
+    { version: 1, stageId: 0, resources: { energy: '42', particles: '0' } },
+    { version: 2, stageId: 1, resources: { energy: '42', stringModes: '3.5' }, upgradeLevels: { gravity: 1 } },
+  ])('保守迁移兼容的 v$version，不按旧时间戳补发新规则收益', old => {
+    const saved = JSON.stringify({ ...old, savedAt: 1 })
+    const storage = createMemoryStorage({ [DEFAULT_SAVE_KEY]: saved })
+    const harness = createHarness({ storage })
+    expect(harness.controller.restore()).toMatchObject({ status: 'restored', offline: null, notice: expect.stringContaining('迁移') })
+    expect(harness.engine.state.phase).toBe(old.stageId === 0 ? '0A' : '0B')
+    expect(harness.engine.state.resources.energy.eq(42)).toBe(true)
+    expect(harness.engine.state.resources.stringModes.eq(old.stageId === 0 ? 0 : 3.5)).toBe(true)
   })
 
-  it('v1 旧存档缺失新字段时不崩溃，按阶段推断膨胀状态', () => {
-    const save = JSON.parse(serializeSaveJson(new GameEngine(config).state, 1))
-    save.version = 1
-    delete save.universeTimePlanck
-    delete save.cosmicScale
-    delete save.expansionTriggered
-    save.stageId = 0
+  it.each([
+    { version: 1, stageId: 0, resources: { particles: '77' } },
+    { version: 2, stageId: 1, resources: { energy: '500' } },
+    { version: 2, stageId: 1, resources: {}, upgradeLevels: { gravity: 1, timeCompression: 3 } },
+    { version: 2, stageId: 1, resources: {}, upgradeLevels: { gravity: 1, spacetimeCurvature: 1 } },
+    { version: 2, stageId: 1, resources: {}, upgradeLevels: { gravity: 1, stringModeGen: 1 } },
+    { version: 2, stageId: 2, resources: {}, upgradeLevels: { gravity: 1 } },
+  ])('语义不兼容的旧进度暂停写入并保持原文', old => {
+    const raw = JSON.stringify({ ...old, savedAt: 1 })
+    const harness = createHarness({ storage: createMemoryStorage({ [DEFAULT_SAVE_KEY]: raw }) })
+    expect(harness.controller.restore()).toMatchObject({ status: 'failed', code: 'version-incompatible' })
+    expect(harness.controller.readOriginalSaveText()).toBe(raw)
+    harness.advance(20_000)
+    expect(harness.controller.tickAutoSave()).toBe(false)
+    expect(harness.storage.getItem(DEFAULT_SAVE_KEY)).toBe(raw)
+  })
 
+  it('校正等级、再加热进度、已解锁库存及不合法的首粒子', () => {
+    const engine = new GameEngine(config)
+    engine.setDevPhase('0D')
+    const save = serializeGameState(engine.state, 1)
+    save.upgradeLevels.spacetimeCurvature = 2
+    save.upgradeLevels.inflation = 99
+    save.reheatProgress = '2'
+    save.autoCondense = true
+    save.firstParticle = 'photon'
+    save.unlockedParticles.electron = true
+    save.particles.electron = '3'
     const result = deserializeSave(save, config)
-    expect(result.ok).toBe(true)
+    expect(result).toMatchObject({ ok: true, notice: '存档数据已校正。' })
     if (!result.ok) return
-    expect(result.state.expansionTriggered).toBe(false)
-    expect(result.state.universeTimePlanck.eq(0)).toBe(true)
+    expect(result.state.upgradeLevels).toEqual({ gravity: 1, spacetimeCurvature: 8, inflation: 3 })
+    expect(result.state.reheatProgress.eq(1)).toBe(true)
+    expect(result.state.particles.electron.eq(1000)).toBe(true)
+    expect(result.state.firstParticle).toBeNull()
+    expect(result.state.autoCondense).toBe(false)
   })
 
   it('缺少后续迁移函数时拒绝', () => {
     const save = JSON.parse(serializeSaveJson(new GameEngine(config).state, 1))
     save.version = 1
-    expect(migrateSaveData(save, 3)).toMatchObject({ ok: false, code: 'invalid' })
+    save.version = SAVE_SCHEMA_VERSION
+    expect(migrateSaveData(save, SAVE_SCHEMA_VERSION + 1)).toMatchObject({ ok: false, code: 'invalid' })
   })
 
   it('迁移函数未更新版本时拒绝', () => {
@@ -420,6 +436,74 @@ describe('存档版本兼容', () => {
     } finally {
       SAVE_MIGRATIONS[1] = original
     }
+  })
+})
+
+describe('离线结算与大阶段推进偏好', () => {
+  it('不限制离线时长，按现实秒衰减，也不会替玩家购买或切换子阶段', () => {
+    const origin = createHarness()
+    origin.engine.setDevPhase('0B')
+    origin.engine.state.resources.stringModes = D(10)
+    origin.controller.saveNow()
+    const restored = createHarness({ storage: origin.storage })
+    restored.advance(10_000)
+    const first = restored.controller.restore()
+    expect(first.status).toBe('restored')
+    expect(restored.engine.state.resources.stringModes.toNumber()).toBeCloseTo(10 * 0.99 ** 10, 9)
+    restored.advance(365 * 24 * 3600 * 1000)
+    restored.controller.restore()
+    expect(restored.engine.state.resources.energy.eq(365 * 24 * 3600 + 10)).toBe(true)
+    expect(restored.engine.state.phase).toBe('0B')
+    expect(restored.engine.state.upgradeLevels.spacetimeCurvature).toBe(0)
+    expect(restored.engine.settleOffline(-100)).toBeNull()
+    expect(restored.engine.settleOffline(Infinity)).toBeNull()
+  })
+
+  it('0C 离线冻结进度与自动凝聚，稳定弦模完整保留', () => {
+    const origin = createHarness()
+    origin.engine.setDevPhase('0C')
+    origin.engine.setAutoCondense(true)
+    origin.engine.state.reheatProgress = D('0.9995')
+    origin.engine.state.resources.stringModes = D(20)
+    origin.controller.saveNow()
+    const target = createHarness({ storage: origin.storage })
+    target.advance(3_600_000)
+    expect(target.controller.restore()).toMatchObject({ status: 'restored', offline: { seconds: 3600 } })
+    expect(target.engine.state.phase).toBe('0C')
+    expect(target.engine.state.resources.energy.eq('3.6e11')).toBe(true)
+    expect(target.engine.state.resources.stringModes.eq(20)).toBe(true)
+    expect(target.engine.state.reheatProgress.eq('0.9995')).toBe(true)
+    expect(target.engine.state.autoCondense).toBe(true)
+  })
+
+  it.each(['auto', 'manual'] as const)('载入已达标 0D 遵守 %s 设置，完成档重载保留第 1 阶段产出', mode => {
+    const origin = createHarness()
+    origin.controller.setAdvancementMode(mode)
+    origin.engine.setDevPhase('0D')
+    fillParticleBatches(origin.engine)
+    origin.engine.state.resources.energy = D('2e11')
+    origin.engine.state.resources.stringModes = D(4)
+    origin.controller.saveNow()
+    const restored = createHarness({ storage: origin.storage })
+    restored.advance(10_000)
+    const outcome = restored.controller.restore()
+    expect(outcome).toMatchObject({ status: 'restored', offline: { seconds: 10 } })
+    expect(restored.controller.advancementMode).toBe(mode)
+    if (mode === 'manual') {
+      expect(restored.engine.state.phase).toBe('0D')
+      expect(restored.engine.state.resources.energy.eq('1.2e12')).toBe(true)
+      expect(restored.engine.state.resources.stringModes.eq(4)).toBe(true)
+      expect(restored.engine.breakthrough()).toBe(true)
+    }
+    expect(restored.engine.state.phase).toBe('complete')
+    expect(restored.engine.state.resources.energy.eq(0)).toBe(true)
+    restored.engine.simulate(2)
+    restored.controller.saveNow()
+    restored.advance(1000)
+    restored.controller.restore()
+    expect(restored.engine.state.resources.energy.eq('3.06e11')).toBe(true)
+    expect(restored.engine.state.particles.darkMatter.eq(1000)).toBe(true)
+    expect(restored.engine.state.firstParticle).toBe('photon')
   })
 })
 
@@ -439,9 +523,9 @@ describe('开发者存档隔离', () => {
     expect(storage.getItem(DEFAULT_SAVE_KEY)).toBe(prodSnapshot)
     expect(storage.getItem(`${DEFAULT_SAVE_KEY}.dev`)).not.toBeNull()
 
-    const restoredProd = new GameEngine(config)
-    new SaveController({ config, engine: restoredProd, storage }).restore()
-    expect(restoredProd.state.resources['energy'].eq(10)).toBe(true)
+    const restoredProd = createHarness({ storage })
+    restoredProd.controller.restore()
+    expect(restoredProd.engine.state.resources['energy'].eq(10)).toBe(true)
   })
 
   it('开发者模式与正式模式的自动保存设置互不影响', () => {

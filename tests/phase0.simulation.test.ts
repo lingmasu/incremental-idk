@@ -1,81 +1,53 @@
-import { describe, expect, it } from 'vitest'
+import { expect, it } from 'vitest'
+import { GAME_CONFIG, PARTICLES } from '../src/config'
 import { GameEngine } from '../src/game/engine'
-import { STAGE_0B_EXIT_PLANCK } from '../src/config'
-import { D } from '../src/utils/bigNumber'
-import { createTestEngine } from './fixtures'
+import { getTotalParticles } from '../src/game/stages'
 
-/**
- * 正常速度（×1、无注入）下的 0A/0B 时长模拟。
- * 购买策略为测试用贪心策略，不代表正式玩法建议：
- * 引力 → 时间压缩 → 时空曲率，买得起就买；不买弦模生成（不影响 0B 退出）。
- * 本测试只输出报告与结构性断言，不把占位数值的耗时固化为正式规则。
- */
-describe('第0阶段正常速度时长模拟', () => {
-  it(
-    '贪心策略下 0A/0B 耗时与购买顺序报告',
-    () => {
-      const engine = createTestEngine()
-      const STEP = 1
-      const CAP_SECONDS = 7 * 24 * 3600
-      const purchases: string[] = []
-      let expansionAt: number | null = null
-      let exitAt: number | null = null
-      let t = 0
-
-      const tryBuy = (id: string, name: string) => {
-        let cost = engine.getUpgradeCost(id)
-        while (cost !== null && engine.buyUpgrade(id)) {
-          purchases.push(`t=${t}s ${name} Lv.${engine.getUpgradeLevel(id)} 花费 ${cost.toString()} Eₚ`)
-          cost = engine.getUpgradeCost(id)
-        }
+it('以 ×1、100ms 帧长从新档游玩完整第 0 阶段，无资源注入', () => {
+  const engine = new GameEngine(GAME_CONFIG)
+  const timestamps = { '0A': 0, '0B': 0, '0C': 0, '0D': 0, complete: 0 }
+  const order = ['photon', ...PARTICLES.filter(({ id }) => id !== 'photon').map(({ id }) => id)] as const
+  let ticks = 0
+  let nextParticle = 0
+  while (engine.state.phase !== 'complete' && ticks < 4800) {
+    const before = engine.state.phase
+    engine.tick(0.1)
+    switch (engine.state.phase) {
+      case '0A':
+        engine.buyUpgrade('gravity')
+        engine.buyUpgrade('expansion')
+        break
+      case '0B': {
+        const quote = engine.getUpgradeQuote('spacetimeCurvature')!
+        engine.buyUpgrade('spacetimeCurvature', quote.totalEnergy.toString())
+        engine.buyUpgrade('strongForce')
+        break
       }
-
-      while (t < CAP_SECONDS) {
-        engine.simulate(STEP, STEP)
-        t += STEP
-        tryBuy('gravity', '引力解锁')
-        tryBuy('timeCompression', '时间压缩')
-        tryBuy('spacetimeCurvature', '时空曲率')
-        if (expansionAt === null && engine.triggerExpansion()) {
-          expansionAt = t
-          purchases.push(`t=${t}s 触发宇宙膨胀（0A 完成，消耗 100 Eₚ）`)
-        }
-        if (engine.state.stageId >= 2) {
-          exitAt = t
-          break
-        }
-      }
-
-      const rates = engine.getProductionRates()
-      const lines = [
-        '=== 第0阶段正常速度模拟报告（贪心策略，占位数值） ===',
-        `0A 耗时：${expansionAt ?? '未完成'} 秒`,
-        `0B 耗时：${exitAt !== null && expansionAt !== null ? exitAt - expansionAt : '未完成（7 天上限）'} 秒`,
-        `总耗时：${exitAt ?? `>${CAP_SECONDS}`} 秒`,
-        `能量产量：${rates['energy'].toString()} Eₚ/秒（全程恒定，无产能升级）`,
-        `退出时宇宙时间：${engine.state.universeTimePlanck.toString()} tₚ（阈值 ${STAGE_0B_EXIT_PLANCK}）`,
-        `退出时时间流速：${engine.getTimeFlowRate().toString()} tₚ/秒`,
-        '购买顺序：',
-        ...purchases.map((p) => '  ' + p),
-      ]
-      if (exitAt === null) {
-        const tcLevel = engine.getUpgradeLevel('timeCompression')
-        const nextCost = engine.getUpgradeCost('timeCompression')
-        lines.push(
-          `数值瓶颈：7 天内时间压缩仅到 Lv.${tcLevel}，下一级需 ${nextCost?.toString()} Eₚ，`,
-          `而能量产量恒为 1 Eₚ/秒，攒钱速度远落后于 8ⁿ 价格增长；0B 退出依赖时间压缩等级。`,
-        )
-      }
-      console.log(lines.join('\n'))
-
-      expect(expansionAt).not.toBeNull()
-      expect(purchases[0]).toContain('引力解锁')
-      const firstCurvature = purchases.findIndex((p) => p.includes('时空曲率'))
-      const firstGravity = purchases.findIndex((p) => p.includes('引力解锁'))
-      if (firstCurvature >= 0) expect(firstGravity).toBeLessThan(firstCurvature)
-      expect(engine.state.universeTimePlanck.gte(0)).toBe(true)
-      expect(D(STAGE_0B_EXIT_PLANCK).gt(0)).toBe(true)
-    },
-    120_000,
-  )
+      case '0C':
+        if (engine.state.resources.stringModes.lt(18)) engine.condenseManually(10)
+        engine.buyUpgrade('inflation')
+        break
+      case '0D':
+        if (engine.buyParticle(order[nextParticle])) nextParticle += 1
+        break
+    }
+    ticks += 1
+    if (before !== engine.state.phase) timestamps[engine.state.phase] = ticks / 10
+  }
+  const durations = {
+    '0A': timestamps['0B'],
+    '0B': timestamps['0C'] - timestamps['0B'],
+    '0C': timestamps['0D'] - timestamps['0C'],
+    '0D': timestamps.complete - timestamps['0D'],
+    total: timestamps.complete,
+  }
+  console.log('Phase 0 simulation (seconds, 1×):', JSON.stringify(durations, (_, value) =>
+    typeof value === 'number' ? Math.round(value * 10) / 10 : value))
+  expect(engine.getSpeedMultiplier()).toBe(1)
+  expect(engine.state.phase).toBe('complete')
+  expect(engine.state.firstParticle).toBe('photon')
+  expect(getTotalParticles(engine.state).eq(18_000)).toBe(true)
+  expect(engine.state.upgradeLevels.inflation).toBe(3)
+  expect(durations.total).toBeGreaterThanOrEqual(360)
+  expect(durations.total).toBeLessThanOrEqual(480)
 })

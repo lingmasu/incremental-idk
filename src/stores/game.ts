@@ -1,61 +1,56 @@
 import { defineStore } from 'pinia'
-import { computed, markRaw, ref } from 'vue'
-import { GAME_CONFIG } from '../config'
+import { computed, markRaw, ref, shallowRef } from 'vue'
+import { GAME_CONFIG, type ParticleId, type Phase, type ResourceId, type UpgradeId } from '../config'
 import { GameEngine } from '../game/engine'
 import { DEFAULT_SAVE_KEY, type DeserializeResult } from '../game/save'
 import { SETTINGS_KEY, SaveController, type ImportOutcome } from '../game/saveController'
-import { buildSnapshot, type GameSnapshot } from '../game/snapshot'
+import { buildSnapshot, describePurchase, formatOffline } from '../game/snapshot'
+import type { AdvancementMode, OfflineResult } from '../game/types'
 import { createBrowserSaveStorage } from '../storage/browserStorage'
-import { D } from '../utils/bigNumber'
 
-/** 界面刷新频率：逻辑每帧推进，展示值 10Hz 刷新以降低渲染压力 */
 const PUBLISH_INTERVAL_MS = 100
-
-/** 开发者模式使用独立存档键与设置键，不影响正式模式 */
-const DEV_SAVE_KEY = `${DEFAULT_SAVE_KEY}.dev`
-const DEV_SETTINGS_KEY = `${SETTINGS_KEY}.dev`
+const DEV_SAVE_KEY = DEFAULT_SAVE_KEY + '.dev'
+const DEV_SETTINGS_KEY = SETTINGS_KEY + '.dev'
 
 function detectDevMode(): boolean {
-  if (typeof window === 'undefined') return false
-  return new URLSearchParams(window.location.search).get('dev') === '1'
+  return typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('dev') === '1'
 }
 
 export const useGameStore = defineStore('game', () => {
   const engine = markRaw(new GameEngine(GAME_CONFIG))
   const devMode = detectDevMode()
-
   const { storage, persistent } = createBrowserSaveStorage()
   const storagePersistent = ref(persistent)
-
-  const saveController = new SaveController({
-    config: GAME_CONFIG,
-    engine,
-    storage,
+  const saves = new SaveController({
+    config: GAME_CONFIG, engine, storage,
     saveKey: devMode ? DEV_SAVE_KEY : DEFAULT_SAVE_KEY,
     settingsKey: devMode ? DEV_SETTINGS_KEY : SETTINGS_KEY,
   })
+  const restored = saves.restore()
 
-  const restoreOutcome = saveController.restore()
-
-  const loadError = ref<string | null>(
-    restoreOutcome.status === 'failed'
-      ? `存档读取失败：${restoreOutcome.message}（原存档已保留，自动保存已暂停，请确认如何处理）`
-      : null,
-  )
-  const autoSaveEnabled = ref(saveController.autoSaveEnabled)
-  const lastSavedAt = ref<number | null>(saveController.lastSavedAt)
+  const loadError = ref(restored.status === 'failed' ? '存档读取失败 · ' + restored.message : null)
+  const autoSaveEnabled = ref(saves.autoSaveEnabled)
+  const advancementMode = ref(saves.advancementMode)
+  const lastSavedAt = ref(saves.lastSavedAt)
   const saveMessage = ref<string | null>(
-    storagePersistent.value ? null : '当前浏览器禁止本地存储：进度无法持久化，关闭或刷新页面后会丢失。',
+    restored.status === 'restored' ? restored.notice : null,
   )
-
+  const offlineSummary = ref<ReturnType<typeof formatOffline> | null>(null)
+  const phaseTransition = shallowRef<{ from: Phase; to: Phase; sourceEnergy?: number } | null>(null)
   const revision = ref(0)
-
   let frameId: number | null = null
   let lastFrameAt = 0
   let lastPublishAt = 0
-  let lastStageId = engine.state.stageId
+  let hiddenAt: number | null = null
+  let running = false
 
-  const snapshot = computed<GameSnapshot>(() => {
+  function setOfflineSummary(result: OfflineResult | null): void {
+    offlineSummary.value = result && result.seconds >= 1 ? formatOffline(result) : null
+  }
+
+  if (restored.status === 'restored') setOfflineSummary(restored.offline)
+
+  const snapshot = computed(() => {
     void revision.value
     return buildSnapshot(engine, { dev: devMode })
   })
@@ -64,136 +59,178 @@ export const useGameStore = defineStore('game', () => {
     revision.value += 1
   }
 
+  function publishPhase(from: Phase, sourceEnergy?: number): void {
+    publish()
+    const to = engine.state.phase
+    if (from !== to) phaseTransition.value = { from, to, sourceEnergy }
+  }
+
   function frame(now: number): void {
-    const dt = (now - lastFrameAt) / 1000
+    const before = engine.state.phase
+    engine.tick((now - lastFrameAt) / 1000)
     lastFrameAt = now
-    engine.tick(dt)
-
-    const stageChanged = engine.state.stageId !== lastStageId
-    if (stageChanged) {
-      lastStageId = engine.state.stageId
+    if (before !== engine.state.phase || now - lastPublishAt >= PUBLISH_INTERVAL_MS) {
       lastPublishAt = now
-      publish()
-    } else if (now - lastPublishAt >= PUBLISH_INTERVAL_MS) {
-      lastPublishAt = now
-      publish()
+      publishPhase(before)
     }
-
-    if (saveController.tickAutoSave()) {
-      lastSavedAt.value = saveController.lastSavedAt
-      // 自动保存恢复成功时清除此前的失败提示，避免误导
+    if (saves.tickAutoSave()) {
+      lastSavedAt.value = saves.lastSavedAt
       if (saveMessage.value?.startsWith('自动保存失败')) saveMessage.value = null
     }
-    const autoSaveError = saveController.consumeAutoSaveError()
+    const autoSaveError = saves.consumeAutoSaveError()
     if (autoSaveError) saveMessage.value = autoSaveError
-
     frameId = requestAnimationFrame(frame)
+  }
+
+  function onVisibilityChange(): void {
+    if (document.hidden) {
+      if (frameId !== null) cancelAnimationFrame(frameId)
+      frameId = null
+      hiddenAt ??= Date.now()
+      return
+    }
+    if (hiddenAt !== null) {
+      setOfflineSummary(engine.settleOffline((Date.now() - hiddenAt) / 1000))
+      hiddenAt = null
+      publish()
+    }
+    if (frameId === null) {
+      lastFrameAt = performance.now()
+      lastPublishAt = lastFrameAt
+      frameId = requestAnimationFrame(frame)
+    }
   }
 
   function start(): void {
-    if (frameId !== null) return
-    lastFrameAt = performance.now()
-    lastPublishAt = lastFrameAt
-    frameId = requestAnimationFrame(frame)
+    if (running) return
+    running = true
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    onVisibilityChange()
   }
 
   function stop(): void {
+    running = false
+    document.removeEventListener('visibilitychange', onVisibilityChange)
     if (frameId !== null) cancelAnimationFrame(frameId)
     frameId = null
+    hiddenAt = null
   }
 
-  function excite(): void {
-    engine.exciteString()
+  function buy(id: UpgradeId, authorizedEnergy?: string): boolean {
+    const phase = engine.state.phase
+    const sourceEnergy = id === 'expansion' ? snapshot.value.visual.energyIntensity : undefined
+    const purchased = engine.buyUpgrade(id, authorizedEnergy)
+    publishPhase(phase, sourceEnergy)
+    return purchased
+  }
+
+  function buyParticle(id: ParticleId, authorizedEnergy?: string): boolean {
+    const phase = engine.state.phase
+    const purchased = engine.buyParticle(id, authorizedEnergy)
+    publishPhase(phase)
+    return purchased
+  }
+
+  function getUpgradeOffer(id: UpgradeId) {
+    const quote = engine.getUpgradeQuote(id)
+    return quote ? describePurchase(quote, GAME_CONFIG) : null
+  }
+
+  function getParticleOffer(id: ParticleId) {
+    return describePurchase(engine.getParticleQuote(id), GAME_CONFIG)
+  }
+
+  function condense(count: 1 | 10): void {
+    engine.condenseManually(count)
     publish()
   }
 
-  function triggerExpansion(): void {
-    engine.triggerExpansion()
+  function setAutoCondense(enabled: boolean): void {
+    engine.setAutoCondense(enabled)
     publish()
   }
 
-  function generateStringMode(): void {
-    engine.generateStringMode()
-    publish()
+  function setAdvancementMode(mode: AdvancementMode): void {
+    const phase = engine.state.phase
+    saves.setAdvancementMode(mode)
+    advancementMode.value = mode
+    publishPhase(phase)
   }
 
-  function buy(upgradeId: string): void {
-    engine.buyUpgrade(upgradeId)
-    publish()
+  function breakthrough(): void {
+    if (advancementMode.value !== 'manual') return
+    const phase = engine.state.phase
+    engine.breakthrough()
+    publishPhase(phase)
   }
 
   function toggleAutoSave(enabled: boolean): void {
-    saveController.setAutoSave(enabled)
+    saves.setAutoSave(enabled)
     autoSaveEnabled.value = enabled
-    saveMessage.value = enabled
-      ? '已开启自动保存（每 10 秒）'
-      : '已关闭自动保存：仅在手动保存时写入'
+    saveMessage.value = enabled ? '已开启自动保存（每 10 秒）' : '已关闭自动保存'
   }
 
   function saveNow(): void {
-    const outcome = saveController.saveNow()
-    if (outcome.ok) {
-      lastSavedAt.value = outcome.savedAt
-      saveMessage.value = devMode ? '已保存到开发者存档' : '已手动保存'
+    const result = saves.saveNow()
+    if (!result.ok) {
+      saveMessage.value = '保存失败 · ' + result.message
       return
     }
-    saveMessage.value = `保存失败：${outcome.message}`
+    lastSavedAt.value = result.savedAt
+    saveMessage.value = devMode ? '已保存到开发者存档' : '已手动保存'
   }
 
   function exportSaveJson(): string {
-    saveMessage.value = '已导出当前进度（不会覆盖本地存档）'
-    return saveController.exportJson()
+    saveMessage.value = '已导出当前进度'
+    return saves.exportJson()
   }
 
-  /** 导出恢复失败时未能读取的原始存档文本，便于玩家覆盖前备份 */
   function exportOriginalSaveText(): string | null {
-    const text = saveController.readOriginalSaveText()
+    const text = saves.readOriginalSaveText()
     saveMessage.value = text === null ? '未能读取原存档内容' : '已导出原存档内容'
     return text
   }
 
-  /** 玩家确认以当前进度覆盖无法恢复的原存档 */
   function confirmOverwrite(): void {
-    const outcome = saveController.confirmOverwriteSave()
-    if (!outcome.ok) {
-      saveMessage.value = `保存失败：${outcome.message}`
+    const result = saves.confirmOverwriteSave()
+    if (!result.ok) {
+      saveMessage.value = '保存失败 · ' + result.message
       return
     }
     loadError.value = null
-    lastSavedAt.value = outcome.savedAt
+    lastSavedAt.value = result.savedAt
     saveMessage.value = '已覆盖原存档并保存当前进度'
   }
 
   function checkImport(text: string): DeserializeResult {
-    const result = saveController.validateImport(text)
-    if (!result.ok) saveMessage.value = `导入失败：${result.message}`
+    const result = saves.validateImport(text)
+    if (!result.ok) saveMessage.value = '导入失败 · ' + result.message
     return result
   }
 
   function importSave(text: string): ImportOutcome {
-    const outcome = saveController.importFromText(text)
-    if (!outcome.ok) {
-      saveMessage.value = `导入失败：${outcome.message}`
-      return outcome
+    const result = saves.importFromText(text)
+    if (!result.ok) {
+      saveMessage.value = '导入失败 · ' + result.message
+      return result
     }
+    setOfflineSummary(result.offline)
     publish()
     loadError.value = null
-    lastSavedAt.value = saveController.lastSavedAt
-    saveMessage.value = outcome.persisted
-      ? '已导入并写入本地存档'
-      : '已导入；自动保存已关闭，尚未写入本地存档'
-    return outcome
+    lastSavedAt.value = saves.lastSavedAt
+    const message = result.persisted ? '已导入并写入本地存档' : '已导入，尚未写入本地存档'
+    saveMessage.value = result.notice ? message + '。' + result.notice : message
+    return result
   }
 
-  function devInject(resourceId: string, amount: string): void {
+  function devInject(id: ResourceId, amount: string): void {
     if (!devMode) return
-    engine.injectResource(resourceId, D(amount))
+    engine.injectResource(id, amount)
     publish()
   }
 
-  function devSetStage(stageId: number): void {
-    if (!devMode) return
-    engine.setStage(stageId)
+  function devSetPhase(phase: Phase): void {
+    if (!devMode || !engine.setDevPhase(phase)) return
     publish()
   }
 
@@ -205,52 +242,19 @@ export const useGameStore = defineStore('game', () => {
 
   function devFastForward(seconds: number): void {
     if (!devMode) return
+    const before = engine.state.phase
     engine.simulate(seconds)
-    publish()
+    publishPhase(before)
   }
 
   function devDumpState(): void {
-    if (!devMode) return
-    // eslint-disable-next-line no-console
-    console.log('[dev] game state', {
-      stageId: engine.state.stageId,
-      resources: Object.fromEntries(
-        Object.entries(engine.state.resources).map(([id, value]) => [id, value.toString()]),
-      ),
-      upgradeLevels: engine.state.upgradeLevels,
-      stats: engine.state.stats,
-      universeTimePlanck: engine.state.universeTimePlanck.toString(),
-      cosmicScale: engine.state.cosmicScale.toString(),
-      expansionTriggered: engine.state.expansionTriggered,
-      speed: engine.getSpeedMultiplier(),
-    })
+    if (devMode) console.log('[dev] game state', saves.exportJson())
   }
 
   return {
-    devMode,
-    snapshot,
-    storagePersistent,
-    loadError,
-    autoSaveEnabled,
-    lastSavedAt,
-    saveMessage,
-    start,
-    stop,
-    excite,
-    triggerExpansion,
-    generateStringMode,
-    buy,
-    toggleAutoSave,
-    saveNow,
-    exportSaveJson,
-    exportOriginalSaveText,
-    confirmOverwrite,
-    checkImport,
-    importSave,
-    devInject,
-    devSetStage,
-    devSetSpeed,
-    devFastForward,
-    devDumpState,
+    snapshot, phaseTransition, offlineSummary, advancementMode, storagePersistent, loadError, autoSaveEnabled,
+    lastSavedAt, saveMessage, start, stop, buy, buyParticle, getUpgradeOffer, getParticleOffer, condense,
+    setAutoCondense, setAdvancementMode, breakthrough, toggleAutoSave, saveNow, exportSaveJson, exportOriginalSaveText,
+    confirmOverwrite, checkImport, importSave, devInject, devSetPhase, devSetSpeed, devFastForward, devDumpState,
   }
 })

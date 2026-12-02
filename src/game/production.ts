@@ -1,90 +1,43 @@
 import type { GameConfig } from '../config'
-import { BASE_TIME_FLOW } from '../config'
-import { D, add, dZero, type Decimal } from '../utils/bigNumber'
+import { D, pow, type Decimal } from '../utils/bigNumber'
 import type { GameState } from './types'
 
-export interface EffectTotals {
-  clickFlat: Record<string, Decimal>
-  clickMultiplier: Record<string, Decimal>
-  productionFlat: Record<string, Decimal>
-  productionMultiplier: Record<string, Decimal>
-  timeFlowAdd: Decimal
+export function computeTimeFlowRate(state: GameState, { balance }: GameConfig): Decimal {
+  return D(balance.baseTimeFlow).mul(pow(balance.levelMultiplier, state.upgradeLevels.spacetimeCurvature + state.upgradeLevels.inflation))
 }
 
-function accumulate(bucket: Record<string, Decimal>, resourceId: string, amount: Decimal): void {
-  bucket[resourceId] = (bucket[resourceId] ?? dZero()).add(amount)
+export function computeCosmicScale(state: GameState, { balance }: GameConfig): Decimal {
+  return pow(balance.levelMultiplier, state.upgradeLevels.inflation)
 }
 
-export function computeEffectTotals(state: GameState, config: GameConfig): EffectTotals {
-  const totals: EffectTotals = {
-    clickFlat: {},
-    clickMultiplier: {},
-    productionFlat: {},
-    productionMultiplier: {},
-    timeFlowAdd: dZero(),
-  }
+export function computeDarkMatterMultiplier(state: GameState, { balance }: GameConfig): Decimal {
+  const batches = state.particles.darkMatter.div(balance.particleBatch).floor().min(balance.darkMatterBonusMaxBatches)
+  return D(1).add(batches.mul(balance.darkMatterBonusPerBatch))
+}
 
-  for (const upgrade of config.upgrades) {
-    const level = state.upgradeLevels[upgrade.id] ?? 0
-    if (level <= 0) continue
+export function computeEnergyRate(state: GameState, config: GameConfig): Decimal {
+  const { balance } = config
+  // The reheat formula specifies the base rate in 0D. The inventory bonus is active at the next stage entry.
+  if (state.phase === 'complete') return D(balance.reheatEnergyFloor).mul(computeDarkMatterMultiplier(state, config))
+  const rate = computeTimeFlowRate(state, config).mul(balance.energyPerPlanckTime)
+  return state.phase === '0D' ? rate.max(balance.reheatEnergyFloor) : rate
+}
 
-    for (const effect of upgrade.effects) {
-      const amount = D(effect.value).mul(level)
-      switch (effect.type) {
-        case 'clickFlat':
-          accumulate(totals.clickFlat, effect.resourceId, amount)
-          break
-        case 'clickMultiplier':
-          accumulate(totals.clickMultiplier, effect.resourceId, amount)
-          break
-        case 'productionFlat':
-          accumulate(totals.productionFlat, effect.resourceId, amount)
-          break
-        case 'productionMultiplier':
-          accumulate(totals.productionMultiplier, effect.resourceId, amount)
-          break
-        case 'timeFlowMultiplier':
-          totals.timeFlowAdd = totals.timeFlowAdd.add(amount)
-          break
-      }
+export function computeUniverseTime(state: GameState, config: GameConfig): Decimal {
+  let exponent: number
+  switch (state.phase) {
+    case '0A': {
+      const expansionCost = config.upgrades.find(upgrade => upgrade.id === 'expansion')!.baseCost
+      exponent = state.resources.energy.div(expansionCost).min(1).sub(44).toNumber()
+      break
     }
+    case '0B': {
+      const max = config.upgrades.find(upgrade => upgrade.id === 'spacetimeCurvature')!.maxLevel
+      exponent = -43 + 7 * state.upgradeLevels.spacetimeCurvature / max
+      break
+    }
+    case '0C': exponent = state.reheatProgress.mul(4).sub(36).toNumber(); break
+    default: return D('1e-32')
   }
-
-  return totals
-}
-
-export function computeClickGains(state: GameState, config: GameConfig): Record<string, Decimal> {
-  const totals = computeEffectTotals(state, config)
-  const gains: Record<string, Decimal> = {}
-
-  for (const resource of config.resources) {
-    const base = D(config.baseClick[resource.id] ?? 0)
-    const flat = totals.clickFlat[resource.id]
-    const multiplier = D(1).add(totals.clickMultiplier[resource.id] ?? 0)
-    gains[resource.id] = (flat ? add(base, flat) : base).mul(multiplier)
-  }
-
-  return gains
-}
-
-export function computeProductionRates(state: GameState, config: GameConfig): Record<string, Decimal> {
-  const totals = computeEffectTotals(state, config)
-  const rates: Record<string, Decimal> = {}
-
-  for (const resource of config.resources) {
-    const base = D(config.baseProduction[resource.id] ?? 0)
-    const flat = totals.productionFlat[resource.id]
-    const multiplier = D(1).add(totals.productionMultiplier[resource.id] ?? 0)
-    rates[resource.id] = (flat ? add(base, flat) : base).mul(multiplier)
-  }
-
-  return rates
-}
-
-/** 宇宙时间流速（tₚ/现实秒）：基础 × (1 + 时空曲率加成) × 10^时间压缩等级 */
-export function computeTimeFlowRate(state: GameState, config: GameConfig): Decimal {
-  const totals = computeEffectTotals(state, config)
-  const timeCompressionLevel = state.upgradeLevels['timeCompression'] ?? 0
-  const compressionMultiplier = D(10).pow(timeCompressionLevel)
-  return D(BASE_TIME_FLOW).mul(D(1).add(totals.timeFlowAdd)).mul(compressionMultiplier)
+  return Number.isInteger(exponent) ? D('1e' + exponent) : D(10).pow(exponent)
 }
