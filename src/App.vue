@@ -3,7 +3,6 @@ import { storeToRefs } from 'pinia'
 import { onMounted, onUnmounted } from 'vue'
 import BgmPlayer from './components/BgmPlayer.vue'
 import DevPanel from './components/DevPanel.vue'
-import ManualExciter from './components/ManualExciter.vue'
 import ResourcePanel from './components/ResourcePanel.vue'
 import SavePanel from './components/SavePanel.vue'
 import StageBanner from './components/StageBanner.vue'
@@ -64,7 +63,7 @@ function handleImport(text: string): void {
       </div>
       <div class="header-badges">
         <span class="tag">{{ snapshot.meta.version }}</span>
-        <span v-if="snapshot.meta.temporaryBalance" class="tag tag-warn">临时数值</span>
+        <span v-if="snapshot.meta.temporaryBalance" class="tag tag-warn">占位数值</span>
         <span v-if="snapshot.dev" class="tag tag-dev">DEV</span>
       </div>
     </header>
@@ -73,11 +72,54 @@ function handleImport(text: string): void {
       <section class="column">
         <StageBanner :stage="snapshot.stage" />
         <ResourcePanel :resources="snapshot.resources" />
-        <ManualExciter
-          :gain="snapshot.click.gain"
-          :hint="snapshot.click.hint"
-          @excite="store.excite()"
-        />
+
+        <!-- 0A: 手动激发（有产出时）+ 膨胀触发 -->
+        <section v-if="!snapshot.universe.expansionTriggered" class="card action-card">
+          <button
+            v-if="snapshot.click.gain !== '0'"
+            class="action-button"
+            type="button"
+            @click="store.excite()"
+          >
+            <span class="action-main">激发弦</span>
+            <span class="action-gain">+{{ snapshot.click.gain }} Eₚ</span>
+          </button>
+          <button
+            class="action-button action-expand"
+            type="button"
+            :disabled="!snapshot.stage.reached"
+            @click="store.triggerExpansion()"
+          >
+            <span class="action-main">触发宇宙膨胀</span>
+            <span class="action-gain">消耗 100 Eₚ</span>
+          </button>
+          <p class="hint muted">
+            {{
+              snapshot.stage.reached
+                ? '能量已足够，可以触发膨胀！'
+                : snapshot.click.gain !== '0'
+                  ? snapshot.click.hint
+                  : '真空涨落正在自动积累能量'
+            }}
+          </p>
+        </section>
+
+        <!-- 0B: 弦模生成（0C 待开发阶段不开放新操作） -->
+        <section v-else class="card action-card">
+          <button
+            v-if="snapshot.stage.id === 1"
+            class="action-button"
+            type="button"
+            @click="store.generateStringMode()"
+          >
+            <span class="action-main">生成弦模</span>
+            <span class="action-gain">消耗 25 Eₚ</span>
+          </button>
+          <p class="hint muted">
+            {{ snapshot.universe.stringModesStable ? '弦模已稳定' : '弦模不稳定，正在衰减（强力解锁后停止）' }}
+          </p>
+        </section>
+
         <UpgradeShop :upgrades="snapshot.upgrades" @buy="store.buy($event)" />
         <SavePanel
           :auto-save-enabled="autoSaveEnabled"
@@ -100,9 +142,21 @@ function handleImport(text: string): void {
 
         <section class="card">
           <header class="card-head">
-            <h3>运行信息</h3>
+            <h3>宇宙状态</h3>
           </header>
           <dl class="info-list">
+            <div>
+              <dt>宇宙时间</dt>
+              <dd>{{ snapshot.universe.timeDisplay }}</dd>
+            </div>
+            <div>
+              <dt>时间流速</dt>
+              <dd>{{ snapshot.universe.timeFlowDisplay }}</dd>
+            </div>
+            <div>
+              <dt>宇宙尺度</dt>
+              <dd>{{ snapshot.universe.scaleDisplay }}</dd>
+            </div>
             <div>
               <dt>游玩时间</dt>
               <dd>{{ snapshot.meta.playTime }}</dd>
@@ -111,22 +165,95 @@ function handleImport(text: string): void {
               <dt>游戏速度</dt>
               <dd>{{ snapshot.meta.speed }}</dd>
             </div>
-            <div>
-              <dt>数值状态</dt>
-              <dd>{{ snapshot.meta.temporaryBalance ? '临时联调数据' : '正式数值' }}</dd>
-            </div>
           </dl>
+          <p v-if="snapshot.universe.eventHint" class="event-hint">{{ snapshot.universe.eventHint }}</p>
         </section>
       </aside>
     </main>
 
     <footer class="app-footer">
       <p v-if="snapshot.meta.temporaryBalance" class="muted">
-        当前所有价格、产量与阶段目标均为临时联调数据，不代表正式策划，请勿用于平衡讨论。
+        当前数值为第0阶段占位数据（设计文档§六），不代表最终平衡。
       </p>
-      <p class="muted">首版终局为「点燃第一颗恒星」；本原型仅覆盖最小可玩循环。</p>
-      <p class="muted">关闭自动保存后，仅在手动保存时写入进度；导出存档不会覆盖本地存档。</p>
+      <p class="muted">第0阶段覆盖奇点至再加热；本轮实现 0A（奇点）与 0B（膨胀启动）。</p>
       <BgmPlayer />
     </footer>
   </div>
 </template>
+
+<style scoped>
+.action-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.action-button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.2rem;
+  width: min(100%, 320px);
+  padding: 1rem 1.5rem;
+  border: none;
+  border-radius: 999px;
+  cursor: pointer;
+  color: #06101f;
+  background: linear-gradient(130deg, #7db4ff, #b28dff 55%, #7db4ff);
+  background-size: 200% 200%;
+  box-shadow: 0 12px 30px rgba(110, 168, 255, 0.35);
+  transition:
+    transform 120ms ease,
+    box-shadow 160ms ease,
+    background-position 400ms ease;
+}
+
+.action-button:hover {
+  background-position: 100% 50%;
+  box-shadow: 0 16px 36px rgba(140, 160, 255, 0.45);
+}
+
+.action-button:active {
+  transform: scale(0.97);
+}
+
+.action-button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.action-expand {
+  background: linear-gradient(130deg, #ffcf6b, #ff9d6b 55%, #ffcf6b);
+  background-size: 200% 200%;
+  box-shadow: 0 12px 30px rgba(255, 180, 100, 0.3);
+}
+
+.action-main {
+  font-size: 1.15rem;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+}
+
+.action-gain {
+  font-size: 0.85rem;
+  opacity: 0.8;
+  font-variant-numeric: tabular-nums;
+}
+
+.hint {
+  margin: 0;
+  font-size: 0.8rem;
+}
+
+.event-hint {
+  margin: 0.75rem 0 0;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--radius-sm);
+  background: rgba(87, 214, 162, 0.1);
+  border: 1px solid rgba(87, 214, 162, 0.3);
+  color: var(--ok);
+  font-size: 0.82rem;
+}
+</style>

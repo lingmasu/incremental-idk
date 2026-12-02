@@ -4,7 +4,7 @@ import { createInitialState } from './initialState'
 import type { GameState, GameStats } from './types'
 
 /** 存档结构版本号：结构变化时递增，并在 SAVE_MIGRATIONS 中补充迁移函数。 */
-export const SAVE_SCHEMA_VERSION = 1
+export const SAVE_SCHEMA_VERSION = 2
 
 export const DEFAULT_SAVE_KEY = 'physics-game.save'
 
@@ -36,12 +36,14 @@ export function createMemoryStorage(initial: Record<string, string> = {}): Memor
 
 export interface SavedGame {
   version: number
-  /** 写入本地存档时的时间戳（epoch 毫秒），供离线收益系统使用 */
   savedAt: number
   stageId: number
   resources: Record<string, string>
   upgradeLevels: Record<string, number>
   stats: GameStats
+  universeTimePlanck?: string
+  cosmicScale?: string
+  expansionTriggered?: boolean
 }
 
 export type SaveErrorCode = 'malformed' | 'invalid' | 'version-incompatible' | 'storage'
@@ -60,7 +62,21 @@ export type MigrationResult =
  */
 export type SaveMigration = (raw: Record<string, unknown>) => Record<string, unknown>
 
-export const SAVE_MIGRATIONS: Record<number, SaveMigration> = {}
+export const SAVE_MIGRATIONS: Record<number, SaveMigration> = {
+  1: (raw) => {
+    const data: Record<string, unknown> = { ...raw, version: 2 }
+    if (!('universeTimePlanck' in data)) data.universeTimePlanck = '0'
+    if (!('cosmicScale' in data)) data.cosmicScale = '1'
+    if (!('expansionTriggered' in data)) data.expansionTriggered = (data.stageId as number) >= 1
+    // 旧存档的 particles 资源映射为 stringModes
+    const resources = data.resources as Record<string, string> | undefined
+    if (resources && 'particles' in resources && !('stringModes' in resources)) {
+      resources.stringModes = resources.particles
+      delete resources.particles
+    }
+    return data
+  },
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -82,6 +98,9 @@ export function serializeGameState(state: GameState, savedAt: number): SavedGame
     resources,
     upgradeLevels: { ...state.upgradeLevels },
     stats: { ...state.stats },
+    universeTimePlanck: state.universeTimePlanck.toString(),
+    cosmicScale: state.cosmicScale.toString(),
+    expansionTriggered: state.expansionTriggered,
   }
 }
 
@@ -219,6 +238,21 @@ export function deserializeSave(raw: unknown, config: GameConfig): DeserializeRe
       }
       state.stats.manualExcitations = manualExcitations
     }
+  }
+
+  // 第0阶段新增字段（v2），缺失时使用默认值
+  if (typeof data.universeTimePlanck === 'string' && isDecimalText(data.universeTimePlanck)) {
+    const val = D(data.universeTimePlanck)
+    if (val.isFinite() && val.gte(0)) state.universeTimePlanck = val
+  }
+  if (typeof data.cosmicScale === 'string' && isDecimalText(data.cosmicScale)) {
+    const val = D(data.cosmicScale)
+    if (val.isFinite() && val.gte(0)) state.cosmicScale = val
+  }
+  if (typeof data.expansionTriggered === 'boolean') {
+    state.expansionTriggered = data.expansionTriggered
+  } else {
+    state.expansionTriggered = stageId >= 1
   }
 
   return { ok: true, savedAt, state }

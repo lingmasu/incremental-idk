@@ -25,5 +25,8 @@ export function createInitialState(config: GameConfig): GameState {
       playTimeSeconds: 0,
       manualExcitations: 0,
     },
+    universeTimePlanck: D(0),
+    cosmicScale: D(1),
+    expansionTriggered: false,
   }
 }

@@ -107,6 +107,16 @@ export const useGameStore = defineStore('game', () => {
     publish()
   }
 
+  function triggerExpansion(): void {
+    engine.triggerExpansion()
+    publish()
+  }
+
+  function generateStringMode(): void {
+    engine.generateStringMode()
+    publish()
+  }
+
   function buy(upgradeId: string): void {
     engine.buyUpgrade(upgradeId)
     publish()
@@ -209,6 +219,9 @@ export const useGameStore = defineStore('game', () => {
       ),
       upgradeLevels: engine.state.upgradeLevels,
       stats: engine.state.stats,
+      universeTimePlanck: engine.state.universeTimePlanck.toString(),
+      cosmicScale: engine.state.cosmicScale.toString(),
+      expansionTriggered: engine.state.expansionTriggered,
       speed: engine.getSpeedMultiplier(),
     })
   }
@@ -224,6 +237,8 @@ export const useGameStore = defineStore('game', () => {
     start,
     stop,
     excite,
+    triggerExpansion,
+    generateStringMode,
     buy,
     toggleAutoSave,
     saveNow,

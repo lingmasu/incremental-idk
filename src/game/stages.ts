@@ -6,7 +6,6 @@ export interface StageProgress {
   stage: StageDef
   current: Decimal
   goal: Decimal
-  /** 0 ~ 1，用于界面进度条 */
   ratio: number
   reached: boolean
   isFinal: boolean
@@ -27,9 +26,19 @@ export function getStageProgress(state: GameState, config: GameConfig): StagePro
   const goal = D(stage.goal.amount)
   const current = state.resources[stage.goal.resourceId] ?? dZero()
   const goalIsZero = lte(goal, 0)
-  const reached = goalIsZero || gte(current, goal)
-  // 达成目标时比例直接饱和为 1，避免 current / goal 超出 number 范围后退化为 0
-  const ratio = reached ? 1 : clamp01(current.div(goal).toNumber())
+
+  let reached: boolean
+  if (state.stageId === 0) {
+    // 0A: 能量达到阈值即为"可触发"，但需要手动触发膨胀才推进
+    reached = gte(current, goal)
+  } else if (state.stageId === 1) {
+    // 0B: 由引擎中的宇宙时间检查控制推进，这里只报告进度
+    reached = false
+  } else {
+    reached = goalIsZero || gte(current, goal)
+  }
+
+  const ratio = reached ? 1 : goalIsZero ? 1 : clamp01(current.div(goal).toNumber())
 
   return {
     stage,
@@ -43,10 +52,14 @@ export function getStageProgress(state: GameState, config: GameConfig): StagePro
 }
 
 /**
- * 目标达成后自动推进到下一阶段；阶段推进暂不做资源重置（相变重置属于后续版本）。
- * 返回是否发生了推进，便于界面提示。
+ * 自动推进阶段。
+ * - stage 0（0A）不自动推进，由 triggerExpansion 手动控制；
+ * - stage 1（0B）不自动推进，由引擎宇宙时间检查控制；
+ * - stage 2+（0C 待开发）按目标自动推进。
  */
 export function advanceStagesIfReady(state: GameState, config: GameConfig): boolean {
+  if (state.stageId <= 1) return false
+
   let advanced = false
   let guard = 0
 

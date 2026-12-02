@@ -31,6 +31,19 @@ export function div(a: DecimalSource, b: DecimalSource): Decimal {
 }
 
 export function pow(base: DecimalSource, exponent: DecimalSource): Decimal {
+  const exp = D(exponent).toNumber()
+  // break_eternity 的通用 pow 走近似路径，整数指数会产生尾差（如 3^3≠27），价格曲线需精确值
+  if (Number.isInteger(exp) && exp >= 0 && exp <= 1024) {
+    let result = D(1)
+    let factor = D(base)
+    let n = exp
+    while (n > 0) {
+      if (n & 1) result = result.mul(factor)
+      factor = factor.mul(factor)
+      n >>= 1
+    }
+    return result
+  }
   return D(base).pow(exponent)
 }
 

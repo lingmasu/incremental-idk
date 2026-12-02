@@ -31,7 +31,9 @@ describe('正式配置完整性', () => {
       expect(resourceIds.has(upgrade.currency)).toBe(true)
       expect(stageIds.has(upgrade.unlockStage)).toBe(true)
       for (const effect of upgrade.effects) {
-        expect(resourceIds.has(effect.resourceId)).toBe(true)
+        if ('resourceId' in effect) {
+          expect(resourceIds.has(effect.resourceId)).toBe(true)
+        }
       }
     }
   })
@@ -42,7 +44,6 @@ describe('正式配置完整性', () => {
       expect(upgrade.costGrowth).toBeGreaterThanOrEqual(1)
       expect(Number.isInteger(upgrade.maxLevel)).toBe(true)
       expect(upgrade.maxLevel).toBeGreaterThan(0)
-      expect(upgrade.effects.length).toBeGreaterThan(0)
     }
   })
 
@@ -50,7 +51,7 @@ describe('正式配置完整性', () => {
     const resourceIds = new Set(config.resources.map((resource) => resource.id))
     for (const stage of config.stages) {
       expect(resourceIds.has(stage.goal.resourceId)).toBe(true)
-      expect(D(stage.goal.amount).gt(0)).toBe(true)
+      expect(D(stage.goal.amount).gte(0)).toBe(true)
       expect(stage.goal.description.length).toBeGreaterThan(0)
     }
   })
@@ -95,7 +96,7 @@ describe('配置校验', () => {
 
   it.each<[string, (config: GameConfig) => void]>([
     ['负的起始资源', (item) => { item.startingResources.energy = '-5' }],
-    ['负的基础产出', (item) => { item.baseProduction.particles = '-0.5' }],
+    ['负的基础产出', (item) => { item.baseProduction.stringModes = '-0.5' }],
     ['负的点击产出', (item) => { item.baseClick.energy = '-1' }],
     ['非法起始资源文本', (item) => { item.startingResources.energy = 'abc' }],
     ['非法基础产出文本', (item) => { item.baseProduction.energy = 'abc' }],
@@ -111,8 +112,9 @@ describe('配置校验', () => {
     ['价格倍率小于 1', (item) => { item.upgrades[0].costGrowth = 0.5 }],
     ['最大等级非正', (item) => { item.upgrades[0].maxLevel = 0 }],
     ['解锁阶段不存在', (item) => { item.upgrades[0].unlockStage = 9 }],
-    ['效果值为负', (item) => { item.upgrades[0].effects[0].value = -1 }],
-    ['效果引用资源不存在', (item) => { item.upgrades[0].effects[0].resourceId = 'missing' }],
+    ['前置升级不存在', (item) => { item.upgrades[1].requiresUpgrade = 'missing' }],
+    ['效果值为负', (item) => { item.upgrades[1].effects[0].value = -1 }],
+    ['效果引用资源不存在', (item) => { item.upgrades[3].effects[0].resourceId = 'missing' }],
   ])('拒绝非法配置：%s', (_label, mutate) => {
     expect(validateConfig(brokenConfig(mutate)).length).toBeGreaterThan(0)
   })

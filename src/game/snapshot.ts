@@ -1,5 +1,5 @@
-import { getResourceDef } from '../config'
-import { formatNumber, log10Number, type Decimal } from '../utils/bigNumber'
+import { getResourceDef, PLANCK_TIME_SECONDS, STAGE_0B_EXIT_PLANCK } from '../config'
+import { D, formatNumber, log10Number, mul, type Decimal } from '../utils/bigNumber'
 import type { GameEngine } from './engine'
 
 export interface StageSnapshot {
@@ -10,7 +10,6 @@ export interface StageSnapshot {
   goalText: string
   currentAmount: string
   goalAmount: string
-  /** 0 ~ 1 */
   progress: number
   reached: boolean
   isFinal: boolean
@@ -35,6 +34,7 @@ export interface UpgradeSnapshot {
   maxed: boolean
   unlocked: boolean
   unlockStageName: string
+  requiresUpgradeName: string | null
   cost: string
   currencyName: string
   canBuy: boolean
@@ -42,10 +42,23 @@ export interface UpgradeSnapshot {
 
 export interface VisualSnapshot {
   stageId: number
-  /** 0 ~ 48，用于占位场景中的粒子数量 */
   particleCount: number
-  /** 0 ~ 1，用于弦的振幅与辉光 */
   energyIntensity: number
+}
+
+export interface UniverseInfo {
+  /** 宇宙时间显示（秒） */
+  timeDisplay: string
+  /** 时间流速显示（tₚ/现实秒） */
+  timeFlowDisplay: string
+  /** 宇宙尺度 */
+  scaleDisplay: string
+  /** 弦模是否稳定 */
+  stringModesStable: boolean
+  /** 是否已触发膨胀 */
+  expansionTriggered: boolean
+  /** 当前事件提示 */
+  eventHint: string | null
 }
 
 export interface GameSnapshot {
@@ -66,12 +79,12 @@ export interface GameSnapshot {
     speed: string
   }
   visual: VisualSnapshot
+  universe: UniverseInfo
   dev: boolean
 }
 
 function clamp(value: number, min: number, max: number): number {
   if (Number.isNaN(value)) return min
-  // Infinity 视为超出上限，正常饱和
   return Math.min(max, Math.max(min, value))
 }
 
@@ -89,6 +102,12 @@ function formatSpeed(speed: number): string {
   return `×${Number.isInteger(speed) ? speed : speed.toFixed(2)}`
 }
 
+function formatUniverseTime(planckTime: Decimal): string {
+  if (planckTime.lte(0)) return '0 秒（奇点前）'
+  const seconds = mul(planckTime, D(PLANCK_TIME_SECONDS))
+  return `${formatNumber(seconds)} 秒`
+}
+
 function buildVisual(intensitySource: Decimal, particleSource: Decimal, stageId: number): VisualSnapshot {
   const energyLog = log10Number(intensitySource.add(1))
   const particleLog = log10Number(particleSource)
@@ -99,10 +118,6 @@ function buildVisual(intensitySource: Decimal, particleSource: Decimal, stageId:
   }
 }
 
-/**
- * 将引擎状态转换为界面可直接渲染的纯数据快照。
- * 所有格式化与派生计算都在核心侧完成，组件只负责展示。
- */
 export function buildSnapshot(engine: GameEngine, options: { dev: boolean }): GameSnapshot {
   const { config, state } = engine
   const stageProgress = engine.getStageProgress()
@@ -134,10 +149,37 @@ export function buildSnapshot(engine: GameEngine, options: { dev: boolean }): Ga
       maxed: engine.isUpgradeMaxed(upgrade.id),
       unlocked: engine.isUpgradeUnlocked(upgrade.id),
       unlockStageName: unlockStage?.name ?? `阶段 ${upgrade.unlockStage}`,
+      requiresUpgradeName: upgrade.requiresUpgrade
+        ? (config.upgrades.find((item) => item.id === upgrade.requiresUpgrade)?.name ??
+          upgrade.requiresUpgrade)
+        : null,
       cost: formatNumber(cost),
       currencyName: getResourceDef(config, upgrade.currency)?.name ?? upgrade.currency,
       canBuy: engine.canBuyUpgrade(upgrade.id),
     })
+  }
+
+  const timeFlow = engine.getTimeFlowRate()
+  const stringModesStable = state.stageId >= 2
+
+  // 0B 的退出条件是宇宙时间而非资源目标，进度条展示宇宙时间进度
+  let stageCurrentAmount = formatNumber(stageProgress.current)
+  let stageGoalAmount = formatNumber(stageProgress.goal)
+  let stageRatio = stageProgress.ratio
+  if (state.stageId === 1) {
+    const exitGoal = D(STAGE_0B_EXIT_PLANCK)
+    stageCurrentAmount = `${formatNumber(state.universeTimePlanck)} tₚ`
+    stageGoalAmount = `${formatNumber(exitGoal)} tₚ`
+    stageRatio = clamp(state.universeTimePlanck.div(exitGoal).toNumber(), 0, 1)
+  }
+
+  let eventHint: string | null = null
+  if (state.stageId === 2) {
+    eventHint = '宇宙时间达到 10⁻³⁶ 秒，0B 完成。暴胀（0C）待开发。'
+  } else if (state.expansionTriggered) {
+    eventHint = '宇宙开始膨胀，弦模生成已开放。'
+  } else if ((state.upgradeLevels['gravity'] ?? 0) > 0) {
+    eventHint = '引力已解锁，时空曲率升级已开放。'
   }
 
   return {
@@ -147,9 +189,9 @@ export function buildSnapshot(engine: GameEngine, options: { dev: boolean }): Ga
       name: stageProgress.stage.name,
       subtitle: stageProgress.stage.subtitle,
       goalText: stageProgress.stage.goal.description,
-      currentAmount: formatNumber(stageProgress.current),
-      goalAmount: formatNumber(stageProgress.goal),
-      progress: stageProgress.ratio,
+      currentAmount: stageCurrentAmount,
+      goalAmount: stageGoalAmount,
+      progress: stageRatio,
       reached: stageProgress.reached,
       isFinal: stageProgress.isFinal,
       nextStageName: stageProgress.nextStage?.name ?? null,
@@ -173,9 +215,17 @@ export function buildSnapshot(engine: GameEngine, options: { dev: boolean }): Ga
     },
     visual: buildVisual(
       state.resources['energy'] ?? 0,
-      state.resources['particles'] ?? 0,
+      state.resources['stringModes'] ?? 0,
       state.stageId,
     ),
+    universe: {
+      timeDisplay: formatUniverseTime(state.universeTimePlanck),
+      timeFlowDisplay: `${formatNumber(timeFlow)} tₚ/秒`,
+      scaleDisplay: formatNumber(state.cosmicScale),
+      stringModesStable,
+      expansionTriggered: state.expansionTriggered,
+      eventHint,
+    },
     dev: options.dev,
   }
 }

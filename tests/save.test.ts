@@ -64,17 +64,19 @@ function createFailingStorage(): SaveStorage & { data: Record<string, string> } 
 function makeSampleState() {
   const engine = new GameEngine(config)
   engine.state.resources['energy'] = D('1e1e6')
-  engine.state.resources['particles'] = D('123.456789')
-  engine.state.upgradeLevels['click'] = 2
-  engine.state.upgradeLevels['emitter'] = 3
+  engine.state.resources['stringModes'] = D('123.456789')
+  engine.state.upgradeLevels['spacetimeCurvature'] = 2
+  engine.state.upgradeLevels['timeCompression'] = 3
   engine.state.stageId = 1
+  engine.state.expansionTriggered = true
+  engine.state.universeTimePlanck = D('1.25e6')
   engine.state.stats.playTimeSeconds = 987.5
   engine.state.stats.manualExcitations = 42
   return engine.state
 }
 
 describe('存档序列化', () => {
-  it('大数往返一致（含超高层级数值）', () => {
+  it('大数往返一致（含超高层级数值与宇宙时间）', () => {
     const state = makeSampleState()
     const saved = serializeGameState(state, 111)
     expect(saved.version).toBe(SAVE_SCHEMA_VERSION)
@@ -86,10 +88,12 @@ describe('存档序列化', () => {
 
     expect(result.savedAt).toBe(111)
     expect(result.state.resources['energy'].eq(state.resources['energy'])).toBe(true)
-    expect(result.state.resources['particles'].eq(state.resources['particles'])).toBe(true)
+    expect(result.state.resources['stringModes'].eq(state.resources['stringModes'])).toBe(true)
     expect(result.state.stageId).toBe(1)
-    expect(result.state.upgradeLevels['click']).toBe(2)
-    expect(result.state.upgradeLevels['emitter']).toBe(3)
+    expect(result.state.expansionTriggered).toBe(true)
+    expect(result.state.universeTimePlanck.eq('1.25e6')).toBe(true)
+    expect(result.state.upgradeLevels['spacetimeCurvature']).toBe(2)
+    expect(result.state.upgradeLevels['timeCompression']).toBe(3)
     expect(result.state.stats.playTimeSeconds).toBe(987.5)
     expect(result.state.stats.manualExcitations).toBe(42)
   })
@@ -98,12 +102,12 @@ describe('存档序列化', () => {
     '数量 %s 精确恢复',
     (amount) => {
       const engine = new GameEngine(config)
-      engine.state.resources['particles'] = D(amount)
+      engine.state.resources['stringModes'] = D(amount)
       const saved = serializeGameState(engine.state, 1)
       const result = deserializeSave(saved, config)
       expect(result.ok).toBe(true)
       if (!result.ok) return
-      expect(result.state.resources['particles'].eq(D(amount))).toBe(true)
+      expect(result.state.resources['stringModes'].eq(D(amount))).toBe(true)
     },
   )
 
@@ -118,15 +122,15 @@ describe('存档序列化', () => {
   ])('层级值 layer=%i mag=%i 往返精确恢复（%s）', (layer, mag, text) => {
     const engine = new GameEngine(config)
     const value = Decimal.fromComponents(1, layer, mag)
-    engine.state.resources['particles'] = value
+    engine.state.resources['stringModes'] = value
     const saved = serializeGameState(engine.state, 1)
 
-    expect(saved.resources['particles']).toBe(text)
+    expect(saved.resources['stringModes']).toBe(text)
     const parsed = JSON.parse(JSON.stringify(saved))
     const result = deserializeSave(parsed, config)
     expect(result.ok).toBe(true)
     if (!result.ok) return
-    expect(result.state.resources['particles'].eq(value)).toBe(true)
+    expect(result.state.resources['stringModes'].eq(value)).toBe(true)
   })
 
   it('空值与非法 JSON 返回 malformed', () => {
@@ -190,7 +194,7 @@ describe('手动保存与恢复', () => {
   it('保存后在新实例中恢复进度与时间戳', () => {
     const origin = createHarness()
     origin.engine.state.resources['energy'] = D('7.5')
-    origin.engine.state.upgradeLevels['click'] = 1
+    origin.engine.state.upgradeLevels['gravity'] = 1
     const outcome = origin.controller.saveNow()
     expect(outcome.ok).toBe(true)
 
@@ -200,7 +204,7 @@ describe('手动保存与恢复', () => {
     if (restore.status !== 'restored') return
     expect(restore.savedAt).toBe(outcome.ok ? outcome.savedAt : -1)
     expect(restored.engine.state.resources['energy'].eq('7.5')).toBe(true)
-    expect(restored.engine.state.upgradeLevels['click']).toBe(1)
+    expect(restored.engine.state.upgradeLevels['gravity']).toBe(1)
     expect(restored.controller.lastSavedAt).toBe(restore.savedAt)
   })
 
@@ -343,8 +347,8 @@ describe('损坏与非法存档', () => {
     ['资源非字符串', (save) => { (save.resources as Record<string, unknown>).energy = 5 }],
     ['未知资源', (save) => { (save.resources as Record<string, unknown>).plasma = '1' }],
     ['未知升级', (save) => { (save.upgradeLevels as Record<string, unknown>).hack = 1 }],
-    ['等级超上限', (save) => { (save.upgradeLevels as Record<string, unknown>).click = 99 }],
-    ['等级非整数', (save) => { (save.upgradeLevels as Record<string, unknown>).click = 1.5 }],
+    ['等级超上限', (save) => { (save.upgradeLevels as Record<string, unknown>).spacetimeCurvature = 99 }],
+    ['等级非整数', (save) => { (save.upgradeLevels as Record<string, unknown>).spacetimeCurvature = 1.5 }],
     ['阶段不存在', (save) => { save.stageId = 9 }],
     ['时间戳为负', (save) => { save.savedAt = -5 }],
     ['统计为负', (save) => { (save.stats as Record<string, unknown>).playTimeSeconds = -1 }],
@@ -366,30 +370,55 @@ describe('存档版本兼容', () => {
     expect(result).toMatchObject({ ok: false, code: 'version-incompatible' })
   })
 
-  it('注册迁移函数后可升级到目标版本', () => {
+  it('v1 旧存档迁移到 v2：补齐宇宙字段并映射 particles → stringModes', () => {
     const save = JSON.parse(serializeSaveJson(new GameEngine(config).state, 1))
-    SAVE_MIGRATIONS[1] = (raw) => ({ ...raw, version: 2 })
-    try {
-      const migrated = migrateSaveData(save, 2)
-      expect(migrated.ok).toBe(true)
-      if (migrated.ok) {
-        expect(migrated.version).toBe(2)
-        expect(migrated.data.version).toBe(2)
-      }
-    } finally {
-      delete SAVE_MIGRATIONS[1]
-    }
+    save.version = 1
+    delete save.universeTimePlanck
+    delete save.cosmicScale
+    delete save.expansionTriggered
+    save.stageId = 1
+    save.resources.particles = '77'
+    delete save.resources.stringModes
+
+    const result = deserializeSave(save, config)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.state.resources['stringModes'].eq(77)).toBe(true)
+    expect(result.state.universeTimePlanck.eq(0)).toBe(true)
+    expect(result.state.cosmicScale.eq(1)).toBe(true)
+    expect(result.state.expansionTriggered).toBe(true)
   })
 
-  it('缺少迁移函数或迁移未更新版本时拒绝', () => {
+  it('v1 旧存档缺失新字段时不崩溃，按阶段推断膨胀状态', () => {
     const save = JSON.parse(serializeSaveJson(new GameEngine(config).state, 1))
-    expect(migrateSaveData(save, 3)).toMatchObject({ ok: false, code: 'invalid' })
+    save.version = 1
+    delete save.universeTimePlanck
+    delete save.cosmicScale
+    delete save.expansionTriggered
+    save.stageId = 0
 
+    const result = deserializeSave(save, config)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.state.expansionTriggered).toBe(false)
+    expect(result.state.universeTimePlanck.eq(0)).toBe(true)
+  })
+
+  it('缺少后续迁移函数时拒绝', () => {
+    const save = JSON.parse(serializeSaveJson(new GameEngine(config).state, 1))
+    save.version = 1
+    expect(migrateSaveData(save, 3)).toMatchObject({ ok: false, code: 'invalid' })
+  })
+
+  it('迁移函数未更新版本时拒绝', () => {
+    const save = JSON.parse(serializeSaveJson(new GameEngine(config).state, 1))
+    save.version = 1
+    const original = SAVE_MIGRATIONS[1]
     SAVE_MIGRATIONS[1] = (raw) => raw
     try {
       expect(migrateSaveData(save, 2)).toMatchObject({ ok: false, code: 'invalid' })
     } finally {
-      delete SAVE_MIGRATIONS[1]
+      SAVE_MIGRATIONS[1] = original
     }
   })
 })

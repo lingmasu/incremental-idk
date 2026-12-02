@@ -1,26 +1,34 @@
 import type { StageDef } from './types'
 
-// ⚠ 临时联调目标：仅为验证阶段推进机制，不是正式策划目标。
-// Phase 0 只开放到「基本粒子」；元素及之后的阶段内容等待设计稿。
 export const STAGES: StageDef[] = [
   {
     id: 0,
-    name: '弦与真空',
-    subtitle: '让真空中的第一根弦振动起来',
+    name: '奇点／普朗克时期',
+    subtitle: '观察真空涨落，积累最初能量',
     goal: {
-      resourceId: 'particles',
+      resourceId: 'energy',
       amount: '100',
-      description: '让弦的振动凝聚出 100 个粒子',
+      description: '积累 100 Eₚ 能量，触发宇宙膨胀',
     },
   },
   {
     id: 1,
-    name: '基本粒子',
-    subtitle: '不同的振动模式决定粒子的种类',
+    name: '膨胀启动',
+    subtitle: '加速宇宙时间，产生弦模',
     goal: {
-      resourceId: 'particles',
-      amount: '5000',
-      description: '积累 5,000 个粒子（粒子分型待策划定义）',
+      resourceId: 'energy',
+      amount: '0',
+      description: '宇宙时间达到 10⁻³⁶ 秒',
+    },
+  },
+  {
+    id: 2,
+    name: '暴胀（待开发）',
+    subtitle: '0C 暴胀阶段尚未实现',
+    goal: {
+      resourceId: 'energy',
+      amount: '0',
+      description: '等待后续开发',
     },
   },
 ]

@@ -15,13 +15,15 @@ export interface ResourceDef {
  * - clickFlat：每级为对应资源的单次点击产出 +value；
  * - clickMultiplier：每级为对应资源点击产出 +value（value 为小数比例，0.25 表示 +25%）；
  * - productionFlat：每级为对应资源每秒产出 +value；
- * - productionMultiplier：每级为对应资源每秒产出 +value（小数比例，先累加再乘算）。
+ * - productionMultiplier：每级为对应资源每秒产出 +value（小数比例，先累加再乘算）；
+ * - timeFlowMultiplier：每级为宇宙时间流速 +value（小数比例，先累加再乘算，9 表示 ×10）。
  */
 export type UpgradeEffect =
   | { type: 'clickFlat'; resourceId: string; value: number }
   | { type: 'clickMultiplier'; resourceId: string; value: number }
   | { type: 'productionFlat'; resourceId: string; value: number }
   | { type: 'productionMultiplier'; resourceId: string; value: number }
+  | { type: 'timeFlowMultiplier'; value: number }
 
 export interface UpgradeDef {
   id: string
@@ -34,6 +36,8 @@ export interface UpgradeDef {
   maxLevel: number
   /** 达到该阶段 id 后才可购买 */
   unlockStage: number
+  /** 前置升级 id：其等级 >= 1 后才可购买（如时空曲率需先解锁引力） */
+  requiresUpgrade?: string
   effects: UpgradeEffect[]
 }
 

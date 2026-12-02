@@ -7,7 +7,9 @@ export function getUpgradeLevel(state: GameState, def: UpgradeDef): number {
 }
 
 export function isUpgradeUnlocked(state: GameState, def: UpgradeDef): boolean {
-  return state.stageId >= def.unlockStage
+  if (state.stageId < def.unlockStage) return false
+  if (def.requiresUpgrade && (state.upgradeLevels[def.requiresUpgrade] ?? 0) < 1) return false
+  return true
 }
 
 export function isUpgradeMaxed(state: GameState, def: UpgradeDef): boolean {

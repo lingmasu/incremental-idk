@@ -14,13 +14,13 @@ const store = useGameStore()
 
     <div class="dev-row">
       <button type="button" class="dev-button" @click="store.devInject('energy', '1000')">
-        +1,000 能量
+        +1,000 Eₚ
       </button>
-      <button type="button" class="dev-button" @click="store.devInject('particles', '1000')">
-        +1,000 粒子
+      <button type="button" class="dev-button" @click="store.devInject('energy', '1e6')">
+        +1e6 Eₚ
       </button>
-      <button type="button" class="dev-button" @click="store.devInject('particles', '1e9')">
-        +1e9 粒子
+      <button type="button" class="dev-button" @click="store.devInject('stringModes', '100')">
+        +100 弦模
       </button>
     </div>
 

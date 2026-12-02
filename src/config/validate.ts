@@ -43,6 +43,7 @@ export function validateConfig(config: GameConfig): string[] {
   })
 
   const upgradeIds = new Set<string>()
+  const allUpgradeIds = new Set(config.upgrades.map((upgrade) => upgrade.id))
   for (const upgrade of config.upgrades) {
     if (upgradeIds.has(upgrade.id)) errors.push(`升级 id 重复：${upgrade.id}`)
     upgradeIds.add(upgrade.id)
@@ -63,11 +64,18 @@ export function validateConfig(config: GameConfig): string[] {
     if (!stageIds.has(upgrade.unlockStage)) {
       errors.push(`升级 ${upgrade.id} 的解锁阶段不存在：${upgrade.unlockStage}`)
     }
+    if (upgrade.requiresUpgrade && !allUpgradeIds.has(upgrade.requiresUpgrade)) {
+      errors.push(`升级 ${upgrade.id} 的前置升级不存在：${upgrade.requiresUpgrade}`)
+    }
     for (const effect of upgrade.effects) {
+      if (effect.type === 'timeFlowMultiplier') {
+        const effectError = checkNonNegative(`升级 ${upgrade.id} 的时间流速效果值`, effect.value)
+        if (effectError) errors.push(effectError)
+        continue
+      }
       if (!resourceIds.has(effect.resourceId)) {
         errors.push(`升级 ${upgrade.id} 的效果引用了不存在的资源：${effect.resourceId}`)
       }
-      // 首版玩法只允许正向产出；后续引入负面效果时需同步放开此约束并补充结算保护
       const effectError = checkNonNegative(`升级 ${upgrade.id} 的效果值`, effect.value)
       if (effectError) errors.push(effectError)
     }

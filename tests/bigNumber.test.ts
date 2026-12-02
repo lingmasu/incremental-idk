@@ -29,6 +29,14 @@ describe('大数运算', () => {
     expect(eq(div('1e20', '1e10'), pow(10, 10))).toBe(true)
   })
 
+  it('非 10 底的整数指数幂精确（价格曲线无浮点尾差）', () => {
+    expect(eq(pow(3, 3), 27)).toBe(true)
+    expect(eq(mul(20, pow(3, 3)), 540)).toBe(true)
+    expect(eq(pow(3, 7), 2187)).toBe(true)
+    expect(eq(pow(8, 6), 262144)).toBe(true)
+    expect(eq(pow(5, 0), 1)).toBe(true)
+  })
+
   it('比较运算', () => {
     expect(gte('1e100', '1e99')).toBe(true)
     expect(lt('1e99', '1e100')).toBe(true)

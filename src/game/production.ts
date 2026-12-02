@@ -1,4 +1,5 @@
 import type { GameConfig } from '../config'
+import { BASE_TIME_FLOW } from '../config'
 import { D, add, dZero, type Decimal } from '../utils/bigNumber'
 import type { GameState } from './types'
 
@@ -7,6 +8,7 @@ export interface EffectTotals {
   clickMultiplier: Record<string, Decimal>
   productionFlat: Record<string, Decimal>
   productionMultiplier: Record<string, Decimal>
+  timeFlowAdd: Decimal
 }
 
 function accumulate(bucket: Record<string, Decimal>, resourceId: string, amount: Decimal): void {
@@ -19,6 +21,7 @@ export function computeEffectTotals(state: GameState, config: GameConfig): Effec
     clickMultiplier: {},
     productionFlat: {},
     productionMultiplier: {},
+    timeFlowAdd: dZero(),
   }
 
   for (const upgrade of config.upgrades) {
@@ -40,6 +43,9 @@ export function computeEffectTotals(state: GameState, config: GameConfig): Effec
         case 'productionMultiplier':
           accumulate(totals.productionMultiplier, effect.resourceId, amount)
           break
+        case 'timeFlowMultiplier':
+          totals.timeFlowAdd = totals.timeFlowAdd.add(amount)
+          break
       }
     }
   }
@@ -47,7 +53,6 @@ export function computeEffectTotals(state: GameState, config: GameConfig): Effec
   return totals
 }
 
-/** 单次手动激发各资源的产出：(基础点击 + 加值) × (1 + 倍率总和) */
 export function computeClickGains(state: GameState, config: GameConfig): Record<string, Decimal> {
   const totals = computeEffectTotals(state, config)
   const gains: Record<string, Decimal> = {}
@@ -62,7 +67,6 @@ export function computeClickGains(state: GameState, config: GameConfig): Record<
   return gains
 }
 
-/** 各资源每秒产出：(基础产出 + 加值) × (1 + 倍率总和) */
 export function computeProductionRates(state: GameState, config: GameConfig): Record<string, Decimal> {
   const totals = computeEffectTotals(state, config)
   const rates: Record<string, Decimal> = {}
@@ -75,4 +79,12 @@ export function computeProductionRates(state: GameState, config: GameConfig): Re
   }
 
   return rates
+}
+
+/** 宇宙时间流速（tₚ/现实秒）：基础 × (1 + 时空曲率加成) × 10^时间压缩等级 */
+export function computeTimeFlowRate(state: GameState, config: GameConfig): Decimal {
+  const totals = computeEffectTotals(state, config)
+  const timeCompressionLevel = state.upgradeLevels['timeCompression'] ?? 0
+  const compressionMultiplier = D(10).pow(timeCompressionLevel)
+  return D(BASE_TIME_FLOW).mul(D(1).add(totals.timeFlowAdd)).mul(compressionMultiplier)
 }

@@ -5,16 +5,21 @@ import { UPGRADES } from './upgrades'
 
 export type { GameConfig, ResourceDef, StageDef, UpgradeDef, UpgradeEffect, StageGoalDef } from './types'
 
-/**
- * 全局数值配置：策划调整节奏时只应改动 config 目录，不应改动 game 目录内的系统代码。
- * 注意：当前 meta.temporaryBalance 为 true，所有数值均为临时联调数据。
- */
+/** 普朗克时间 tₚ ≈ 5.391×10⁻⁴⁴ 秒 */
+export const PLANCK_TIME_SECONDS = '5.391e-44'
+/** 0B 退出阈值：宇宙时间 10⁻³⁶ 秒，换算为普朗克时间 */
+export const STAGE_0B_EXIT_PLANCK = '1.855e7'
+/** 开局时间流速：0.1 tₚ/现实秒 */
+export const BASE_TIME_FLOW = '0.1'
+/** 弦模衰减速率：每秒衰减 10%（待确认） */
+export const STRING_MODE_DECAY_RATE = 0.1
+
 export const GAME_CONFIG: GameConfig = {
-  schemaVersion: 1,
+  schemaVersion: 2,
   meta: {
     title: 'Incremental UNI',
-    subtitle: '现代最强vs史上最强',
-    version: '0.1.0-phase1',
+    subtitle: '从奇点到再加热',
+    version: '0.2.0-phase0',
     temporaryBalance: true,
   },
   resources: RESOURCES,
@@ -22,15 +27,15 @@ export const GAME_CONFIG: GameConfig = {
   stages: STAGES,
   startingResources: {
     energy: '0',
-    particles: '0',
+    stringModes: '0',
   },
   baseProduction: {
-    energy: '0',
-    particles: '0',
+    energy: '1',
+    stringModes: '0',
   },
   baseClick: {
-    energy: '1',
-    particles: '0',
+    energy: '0',
+    stringModes: '0',
   },
 }
 

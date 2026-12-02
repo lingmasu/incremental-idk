@@ -1,15 +1,18 @@
 import type { GameConfig, UpgradeDef } from '../config'
+import { STAGE_0B_EXIT_PLANCK, STRING_MODE_DECAY_RATE } from '../config'
 import { validateConfig } from '../config/validate'
 import {
   D,
   add,
   dZero,
   mul,
+  sub,
+  gte,
   type Decimal,
   type DecimalSource,
 } from '../utils/bigNumber'
 import { createInitialState } from './initialState'
-import { computeClickGains, computeProductionRates } from './production'
+import { computeClickGains, computeProductionRates, computeTimeFlowRate } from './production'
 import { advanceStagesIfReady, getStageProgress, type StageProgress } from './stages'
 import type { GameState } from './types'
 import {
@@ -21,13 +24,8 @@ import {
   purchaseUpgrade,
 } from './upgrades'
 
-/** 单帧最多推进的游戏时间，避免页面挂起后恢复时进度暴涨（离线收益由后续 OfflineSystem 负责） */
 export const MAX_TICK_SECONDS = 1
 
-/**
- * 游戏引擎：纯 TypeScript，无 Vue / DOM 依赖。
- * 界面层只能通过本类的方法读写状态，不得直接实现生产或购买逻辑。
- */
 export class GameEngine {
   readonly config: GameConfig
   state: GameState
@@ -44,7 +42,6 @@ export class GameEngine {
     this.upgradeById = new Map(config.upgrades.map((upgrade) => [upgrade.id, upgrade]))
   }
 
-  /** 用存档恢复的状态替换当前状态；只能由存档协调器调用。 */
   loadState(state: GameState): void {
     this.state = state
   }
@@ -66,7 +63,10 @@ export class GameEngine {
     return computeProductionRates(this.state, this.config)
   }
 
-  /** 手动激发弦：结算所有点击产出，并检查阶段推进 */
+  getTimeFlowRate(): Decimal {
+    return computeTimeFlowRate(this.state, this.config)
+  }
+
   exciteString(): void {
     const gains = this.getClickGains()
     for (const [resourceId, gain] of Object.entries(gains)) {
@@ -77,16 +77,34 @@ export class GameEngine {
     advanceStagesIfReady(this.state, this.config)
   }
 
-  /** 推进真实时间（会应用游戏速度倍率与单帧上限） */
+  /** 手动触发宇宙膨胀（0A → 0B），消耗 100 Eₚ */
+  triggerExpansion(): boolean {
+    if (this.state.expansionTriggered) return false
+    const cost = D(100)
+    const energy = this.state.resources['energy'] ?? dZero()
+    if (energy.lt(cost)) return false
+    this.state.resources['energy'] = sub(energy, cost)
+    this.state.expansionTriggered = true
+    this.state.stageId = 1
+    return true
+  }
+
+  /** 手动生成一个弦模，消耗 25 Eₚ */
+  generateStringMode(): boolean {
+    if (!this.state.expansionTriggered) return false
+    const cost = D(25)
+    const energy = this.state.resources['energy'] ?? dZero()
+    if (energy.lt(cost)) return false
+    this.state.resources['energy'] = sub(energy, cost)
+    this.state.resources['stringModes'] = add(this.state.resources['stringModes'] ?? dZero(), 1)
+    return true
+  }
+
   tick(dtSeconds: number): void {
     if (!Number.isFinite(dtSeconds) || dtSeconds <= 0) return
     this.advance(Math.min(dtSeconds, MAX_TICK_SECONDS) * this.speedMultiplier)
   }
 
-  /**
-   * 以固定步长快进游戏时间，供测试与开发者工具使用。
-   * 按真实游戏秒结算：不做单帧上限截断，也不受游戏速度倍率影响。
-   */
   simulate(totalSeconds: number, stepSeconds = 0.1): void {
     if (!Number.isFinite(totalSeconds) || totalSeconds <= 0) return
     const boundedStep = Math.max(stepSeconds, totalSeconds / 1_000_000, 0.001)
@@ -137,7 +155,6 @@ export class GameEngine {
     return getStageProgress(this.state, this.config)
   }
 
-  /** 开发者通道：向指定资源注入正数数量 */
   injectResource(resourceId: string, amount: DecimalSource): boolean {
     if (!(resourceId in this.state.resources)) return false
     const value = D(amount)
@@ -147,10 +164,10 @@ export class GameEngine {
     return true
   }
 
-  /** 开发者通道：直接跳到指定阶段 */
   setStage(stageId: number): boolean {
     if (!this.config.stages.some((stage) => stage.id === stageId)) return false
     this.state.stageId = stageId
+    if (stageId >= 1) this.state.expansionTriggered = true
     return true
   }
 
@@ -163,6 +180,28 @@ export class GameEngine {
         mul(rate, dtSeconds),
       )
     }
+
+    // 宇宙时间推进（仅在膨胀触发后）
+    if (this.state.expansionTriggered) {
+      const timeFlow = this.getTimeFlowRate()
+      this.state.universeTimePlanck = add(this.state.universeTimePlanck, mul(timeFlow, dtSeconds))
+
+      // 弦模衰减（强力解锁前，即 stageId < 2）
+      if (this.state.stageId < 2) {
+        const modes = this.state.resources['stringModes'] ?? dZero()
+        if (modes.gt(0)) {
+          const decay = mul(modes, STRING_MODE_DECAY_RATE * dtSeconds)
+          const remaining = sub(modes, decay)
+          this.state.resources['stringModes'] = remaining.gt(0) ? remaining : dZero()
+        }
+      }
+
+      // 0B 退出条件：宇宙时间达到 10⁻³⁶ 秒
+      if (this.state.stageId === 1 && gte(this.state.universeTimePlanck, D(STAGE_0B_EXIT_PLANCK))) {
+        this.state.stageId = 2
+      }
+    }
+
     this.state.stats.playTimeSeconds += dtSeconds
     advanceStagesIfReady(this.state, this.config)
   }

@@ -1,18 +1,19 @@
 import type { Decimal } from '../utils/bigNumber'
 
 export interface GameStats {
-  /** 游戏内累计时间（受游戏速度倍率影响），单位秒 */
   playTimeSeconds: number
   manualExcitations: number
 }
 
-/**
- * 纯数据状态容器，不依赖 Vue 与 DOM。
- * 资源数量统一使用 Decimal；未来存档层负责序列化为字符串。
- */
 export interface GameState {
   resources: Record<string, Decimal>
   upgradeLevels: Record<string, number>
   stageId: number
   stats: GameStats
+  /** 宇宙时间，底层单位为普朗克时间 tₚ */
+  universeTimePlanck: Decimal
+  /** 宇宙尺度 a，状态数值，不可消耗 */
+  cosmicScale: Decimal
+  /** 是否已触发宇宙膨胀（0A → 0B） */
+  expansionTriggered: boolean
 }

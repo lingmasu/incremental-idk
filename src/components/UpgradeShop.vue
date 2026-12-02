@@ -6,7 +6,11 @@ defineProps<{ upgrades: UpgradeSnapshot[] }>()
 const emit = defineEmits<{ (event: 'buy', upgradeId: string): void }>()
 
 function buttonLabel(upgrade: UpgradeSnapshot): string {
-  if (!upgrade.unlocked) return `${upgrade.unlockStageName}解锁`
+  if (!upgrade.unlocked) {
+    return upgrade.requiresUpgradeName
+      ? `${upgrade.requiresUpgradeName}后开放`
+      : `${upgrade.unlockStageName}解锁`
+  }
   if (upgrade.maxed) return '已满级'
   return '购买'
 }
