@@ -94,6 +94,11 @@ export function log10Number(value: DecimalSource): number {
   return d.log10().toNumber()
 }
 
+export function formatPowerOfTen(exponent: number): string {
+  const digits = '⁰¹²³⁴⁵⁶⁷⁸⁹'
+  return '10' + String(exponent).replace(/[-0-9]/g, digit => digit === '-' ? '⁻' : digits[Number(digit)])
+}
+
 /** 尾数：整数或小数，可带一次科学计数法指数，如 1、1.5、1e21、-4 */
 const DECIMAL_MANTISSA = String.raw`[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?`
 /** 层级前缀：toString() 对层 2–5 输出重复 e，对层 >5 输出 (e^N) */

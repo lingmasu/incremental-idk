@@ -1,3 +1,4 @@
+import { NAMES } from './names'
 import { RESOURCES } from './resources'
 import { STAGES } from './stages'
 import type { GameConfig } from './types'
@@ -9,7 +10,7 @@ export { PARTICLES, STARTER_PARTICLES, isStarterParticle } from './particles'
 export type { ParticleId, StarterParticle } from './particles'
 
 export const GAME_CONFIG: GameConfig = {
-  meta: { title: 'Incremental UNI', subtitle: '从奇点到再加热', version: '0.3.0-phase0', temporaryBalance: true },
+  meta: { title: NAMES.game, subtitle: NAMES.subtitle, version: '0.3.0-phase0', temporaryBalance: true },
   resources: RESOURCES,
   upgrades: UPGRADES,
   stages: STAGES,

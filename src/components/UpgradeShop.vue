@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { NAMES } from '../config/names'
 import type { UpgradeSnapshot } from '../game/snapshot'
 import type { UpgradeId } from '../config'
 
@@ -15,8 +16,7 @@ const icons: Record<string, string> = {
 function buttonLabel(upgrade: UpgradeSnapshot): string {
   if (!upgrade.unlocked) return upgrade.lockReason
   if (upgrade.maxed) return '已满级'
-  if (!upgrade.canBuy) return '还需 ' + upgrade.energyShortfall + ' Eₚ'
-  return upgrade.needsTopUp ? '补齐差额并升级' : '购买'
+  return upgrade.canBuy ? '购买' : upgrade.shortfall
 }
 </script>
 
@@ -37,7 +37,7 @@ function buttonLabel(upgrade: UpgradeSnapshot): string {
         </div>
         <p class="upgrade-desc">{{ upgrade.description }}</p>
         <div class="upgrade-actions">
-          <span class="upgrade-cost">{{ upgrade.cost }} Eₚ<span v-if="upgrade.stringCost !== '0'"> + {{ upgrade.stringCost }} 弦模</span></span>
+          <span class="upgrade-cost">{{ upgrade.cost }} {{ NAMES.units.energy }}<span v-if="upgrade.stringCost !== '0'"> + {{ upgrade.stringCost }} {{ NAMES.resources.stringModes }}</span></span>
           <button
             class="buy-button"
             type="button"
@@ -55,7 +55,7 @@ function buttonLabel(upgrade: UpgradeSnapshot): string {
 
 <style scoped>
 .upgrade-shop { min-width: 0; }
-.upgrade-shop h2 { margin: 0 0 0.45rem; }
+.upgrade-shop h2 { margin: 0 0 0.28rem; }
 .upgrade-list {
   display: flex;
   gap: 0.6rem;
@@ -68,16 +68,16 @@ function buttonLabel(upgrade: UpgradeSnapshot): string {
 .upgrade-item {
   display: grid;
   grid-template-rows: auto 1fr auto;
-  flex: 1 0 235px;
+  flex: 0 0 274px;
   min-width: 0;
   gap: 0.35rem;
   padding: 0.57rem 0.7rem;
   border-radius: 7px;
   border: 1px solid var(--border);
-  background: var(--bg-soft);
+  background: linear-gradient(125deg, #151722d4, #10121aaa);
 }
 .upgrade-item.available { border-color: #704b3b; }
-.upgrade-item.locked { background: #0d0f15; }
+.upgrade-item.locked { background: #10121ab0; }
 .upgrade-head,
 .upgrade-actions {
   display: flex;
@@ -129,7 +129,8 @@ function buttonLabel(upgrade: UpgradeSnapshot): string {
   .upgrade-item { flex-basis: 207px; }
   .buy-button { min-height: 32px; }
 }
-@media (min-width: 701px) and (max-height: 600px) {
+@media (orientation: landscape) and (max-height: 480px),
+       (max-width: 700px) and (max-height: 720px) {
   .upgrade-shop h2 { margin-bottom: 0.25rem; }
   .upgrade-list { padding-bottom: 0.22rem; }
   .upgrade-item { gap: 0.23rem; padding-block: 0.39rem; }

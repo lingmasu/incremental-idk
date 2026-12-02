@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch } from 'vue'
+import { NAMES } from '../config/names'
+import { onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import type { VisualSnapshot } from '../game/snapshot'
 import {
   drawUniverse,
@@ -10,9 +11,9 @@ import {
   type StageTransition,
 } from './universeScene'
 
-const props = defineProps<{ visual: VisualSnapshot; cinematic: boolean }>()
+const props = defineProps<{ visual: VisualSnapshot; cinematic: boolean; catalogOpen: boolean }>()
 const emit = defineEmits<{
-  'transition-change': [playing: boolean, preview: boolean]
+  'transition-change': [effect: StageTransition | null, preview: boolean]
 }>()
 
 const canvas = ref<HTMLCanvasElement | null>(null)
@@ -21,11 +22,13 @@ const selection = ref<number | null>(null)
 const objects: SceneObject[] = []
 const pointers = new Map<number, { x: number; y: number; moved: boolean }>()
 const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)')
+const CAMERA_RETURN_MS = 620
 let width = 0
 let height = 0
 let panX = 0
 let panY = 0
 let frameId = 0
+let canvasAvailable = false
 let lastFrame = 0
 let energy = props.visual.energyIntensity
 let modeCount = props.visual.stringCount
@@ -37,6 +40,8 @@ let activeTransition: {
   duration: number
   preview: boolean
   sourceEnergy: number
+  camera: { zoom: number; x: number; y: number }
+  returnMs: number
 } | null = null
 
 const observer = new ResizeObserver(([entry]) => {
@@ -46,22 +51,49 @@ const observer = new ResizeObserver(([entry]) => {
   clampPan()
 })
 
-function playTransition(effect: StageTransition, preview = false, sourceEnergy = energy): void {
-  if (activeTransition && preview) return
-  if (activeTransition && motionPreference.matches) emit('transition-change', false, activeTransition.preview)
+function playTransition(effect: StageTransition, preview = false, sourceEnergy = energy): boolean {
+  if (!canvasAvailable || activeTransition && preview) return false
+  for (const id of pointers.keys()) {
+    if (canvas.value?.hasPointerCapture(id)) canvas.value.releasePointerCapture(id)
+  }
+  pointers.clear()
   selection.value = null
   pulse = null
+  const reduced = motionPreference.matches
+  if (reduced) {
+    resetView()
+    if (!preview) {
+      finishTransition()
+      return false
+    }
+  }
   activeTransition = {
     effect,
     started: performance.now(),
-    duration: motionPreference.matches ? (preview ? 1100 : 0) : effect.durationMs,
+    duration: reduced ? 1100 : effect.durationMs,
     preview,
     sourceEnergy,
+    camera: { zoom: zoom.value, x: panX, y: panY },
+    returnMs: reduced ? 0 : CAMERA_RETURN_MS,
   }
-  if (activeTransition.duration > 0) emit('transition-change', true, preview)
+  emit('transition-change', effect, preview)
+  return true
 }
 
 defineExpose({ playTransition })
+
+function finishTransition(): void {
+  if (!activeTransition) return
+  const { preview } = activeTransition
+  activeTransition = null
+  resetView()
+  emit('transition-change', null, preview)
+}
+
+function onContextLost(): void {
+  canvasAvailable = false
+  finishTransition()
+}
 
 watch(() => props.visual.phase, () => {
   selection.value = null
@@ -75,7 +107,7 @@ function draw(ctx: CanvasRenderingContext2D, now: number): void {
   frameId = requestAnimationFrame((time) => draw(ctx, time))
   const reduced = motionPreference.matches
   const dt = now - lastFrame
-  if (!width || !height || dt < (reduced ? 90 : 14)) return
+  if (!canvasAvailable || !width || !height || dt < (reduced ? 90 : 14)) return
   lastFrame = now
 
   const density = Math.max(1, Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(4_000_000 / (width * height))))
@@ -97,16 +129,22 @@ function draw(ctx: CanvasRenderingContext2D, now: number): void {
   let expansion = liveExpansion
   let inflation = Number(live === 'inflation')
   let reheat = Number(live === 'reheat' || live === 'entry')
-  let unfolding = 1
+  let unfolding = liveExpansion
   let visibleEnergy = energy
   let visibleModes = modeCount
   let visibleGrowth = growth
   if (activeTransition) {
-    const { effect, started, duration, preview, sourceEnergy } = activeTransition
-    const progress = duration ? Math.min(1, (now - started) / duration) : 1
+    const { effect, started, duration, preview, sourceEnergy, camera, returnMs } = activeTransition
+    const elapsed = now - started
+    const cameraProgress = reduced || returnMs === 0 ? 1 : smoothstep(0, returnMs, elapsed)
+    const remainingCamera = 1 - cameraProgress
+    zoom.value = 1 + (camera.zoom - 1) * remainingCamera
+    panX = camera.x * remainingCamera
+    panY = camera.y * remainingCamera
+    clampPan()
+    const progress = reduced && returnMs > 0 ? 1 : Math.max(0, Math.min(1, (elapsed - returnMs) / duration))
     if (progress === 1) {
-      activeTransition = null
-      if (duration) emit('transition-change', false, preview)
+      finishTransition()
     } else {
       const blend = reduced ? 1 : smoothstep(0.21, 0.69, progress)
       expansion = sceneBlend(effect.from) * (1 - blend) + sceneBlend(effect.to) * blend
@@ -122,6 +160,15 @@ function draw(ctx: CanvasRenderingContext2D, now: number): void {
         reheat = Number(live === 'reheat' || live === 'entry') * restore
         visibleModes = 11 * (1 - restore) + modeCount * restore
         visibleGrowth = 0.3 * (1 - restore) + growth * restore
+        if (elapsed < returnMs) {
+          const original = 1 - smoothstep(0.55, 1, cameraProgress)
+          expansion += (liveExpansion - expansion) * original
+          inflation = Number(live === 'inflation') * original
+          reheat = Number(live === 'reheat' || live === 'entry') * original
+          unfolding += (liveExpansion - unfolding) * original
+          visibleModes += (modeCount - visibleModes) * original
+          visibleGrowth += (growth - visibleGrowth) * original
+        }
       }
     }
   }
@@ -165,15 +212,17 @@ onMounted(() => {
   const element = canvas.value
   const ctx = element?.getContext('2d', { alpha: false })
   if (!element || !ctx) return
+  canvasAvailable = ctx.isContextLost?.() !== true
   observer.observe(element)
   lastFrame = performance.now()
   frameId = requestAnimationFrame((now) => draw(ctx, now))
 })
 
-onUnmounted(() => {
+onBeforeUnmount(() => {
   cancelAnimationFrame(frameId)
   observer.disconnect()
   pointers.clear()
+  finishTransition()
 })
 
 function clampPan(): void {
@@ -181,11 +230,12 @@ function clampPan(): void {
   panY = Math.min(height * 0.38, Math.max(-height * 0.38, panY))
 }
 
-function setZoom(next: number, x = width / 2, y = height * (width <= 700 ? 0.55 : 0.50)): void {
+function setZoom(next: number, x = width / 2, y = height / 2): void {
+  if (activeTransition) return
   const clamped = Math.min(3, Math.max(0.65, next))
   const ratio = clamped / zoom.value
   panX += (x - (width / 2 + panX)) * (1 - ratio)
-  panY += (y - (height * (width <= 700 ? 0.55 : 0.50) + panY)) * (1 - ratio)
+  panY += (y - (height / 2 + panY)) * (1 - ratio)
   zoom.value = clamped
   clampPan()
 }
@@ -280,10 +330,11 @@ function onKeydown(event: KeyboardEvent): void {
 </script>
 
 <template>
-  <div class="scene-surface">
+  <div class="scene-surface" :class="{ 'camera-locked': cinematic || catalogOpen }">
     <canvas
       ref="canvas"
       tabindex="0"
+      :inert="cinematic || catalogOpen"
       aria-label="宇宙观测画面"
       aria-describedby="scene-keys"
       @wheel.prevent="onWheel"
@@ -292,15 +343,17 @@ function onKeydown(event: KeyboardEvent): void {
       @pointerup="onPointerUp"
       @pointercancel="pointers.delete($event.pointerId)"
       @lostpointercapture="pointers.delete($event.pointerId)"
+      @contextlost="onContextLost"
+      @contextrestored="canvasAvailable = true"
       @keydown="onKeydown"
     >
       当前浏览器无法显示 Canvas 宇宙场景。
     </canvas>
     <p id="scene-keys" class="sr-only">方向键移动视角，加减键缩放，0 重置视角，回车观测画面中的信号。</p>
     <slot />
-    <div class="observation-controls scene-overlay" :inert="cinematic">
+    <div v-show="!catalogOpen" class="observation-controls scene-overlay" :inert="cinematic">
       <p v-if="selection !== null" class="observation-label" role="status">
-        {{ selection === -1 ? '观测中 · 真空涨落' : selection >= 100 ? '观测中 · 粒子迹线' : `观测中 · 弦模 ${selection + 1}` }}
+        {{ '观测中 · ' + (selection === -1 ? NAMES.observations.vacuumFluctuation : selection >= 100 ? NAMES.observations.particleTrace : `${NAMES.resources.stringModes} ${selection + 1}`) }}
       </p>
       <div class="view-controls" aria-label="观测视角">
         <button type="button" aria-label="缩小" title="缩小" :disabled="zoom <= 0.65" @click="setZoom(zoom / 1.2)">−</button>
@@ -314,18 +367,23 @@ function onKeydown(event: KeyboardEvent): void {
 </template>
 
 <style scoped>
-.scene-surface,
-canvas {
+.scene-surface {
   position: absolute;
   inset: 0;
-  width: 100%;
-  height: 100%;
+  pointer-events: none;
 }
 canvas {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
   display: block;
+  pointer-events: auto;
   cursor: grab;
   touch-action: none;
 }
+.camera-locked canvas { pointer-events: none; }
 canvas:active { cursor: grabbing; }
 canvas:focus-visible { outline-offset: -3px; }
 .observation-controls {
@@ -337,6 +395,7 @@ canvas:focus-visible { outline-offset: -3px; }
   gap: 0.45rem;
 }
 .observation-label {
+  pointer-events: auto;
   margin: 0;
   padding: 0.4rem 0.65rem;
   border: 1px solid #674435;
@@ -347,9 +406,10 @@ canvas:focus-visible { outline-offset: -3px; }
 }
 .view-controls {
   display: flex;
+  pointer-events: auto;
   align-items: stretch;
   min-height: 36px;
-  background: #0d0f16;
+  background: #10121acc;
   border: 1px solid var(--border);
   border-radius: 6px;
 }

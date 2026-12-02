@@ -1,4 +1,5 @@
 import type { GameConfig } from '../config'
+import { INFLATION_SCALE_EXPONENTS } from '../config/upgrades'
 import { D, pow, type Decimal } from '../utils/bigNumber'
 import type { GameState } from './types'
 
@@ -6,8 +7,9 @@ export function computeTimeFlowRate(state: GameState, { balance }: GameConfig): 
   return D(balance.baseTimeFlow).mul(pow(balance.levelMultiplier, state.upgradeLevels.spacetimeCurvature + state.upgradeLevels.inflation))
 }
 
-export function computeCosmicScale(state: GameState, { balance }: GameConfig): Decimal {
-  return pow(balance.levelMultiplier, state.upgradeLevels.inflation)
+export function computeCosmicScale(state: GameState): Decimal {
+  const exponent = INFLATION_SCALE_EXPONENTS[state.upgradeLevels.inflation] ?? 0
+  return D('1e' + exponent)
 }
 
 export function computeDarkMatterMultiplier(state: GameState, { balance }: GameConfig): Decimal {

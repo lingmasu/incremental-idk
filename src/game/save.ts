@@ -1,3 +1,4 @@
+import { NAMES } from '../config/names'
 import { PARTICLES, PHASES, isStarterParticle, type GameConfig, type Phase } from '../config'
 import { D, isDecimalText, type Decimal } from '../utils/bigNumber'
 import { createInitialState } from './initialState'
@@ -78,7 +79,7 @@ export const SAVE_MIGRATIONS: Record<number, SaveMigration> = {
     if (Object.hasOwn(resources, 'particles')) {
       const oldParticles = nonnegativeDecimal(resources.particles)
       if (!oldParticles || oldParticles.gt(0)) {
-        throw new IncompatibleLegacySave('v1 旧粒子存量无法可靠映射为新版弦模或基本粒子。请保留原存档。')
+        throw new IncompatibleLegacySave(`v1 旧粒子存量无法可靠映射为新版${NAMES.resources.stringModes}或${NAMES.catalog}。请保留原存档。`)
       }
       delete mapped.particles
     }
@@ -94,7 +95,7 @@ export const SAVE_MIGRATIONS: Record<number, SaveMigration> = {
       (gravity !== 0 && gravity !== 1) || (raw.stageId === 1 && gravity !== 1) ||
       Object.entries(levels).some(([id, level]) => id !== 'gravity' && level !== 0)
     if (incompatible) {
-      throw new IncompatibleLegacySave('旧版阶段或升级进度无法可靠换算为新版曲率与强力。请保留原存档。')
+      throw new IncompatibleLegacySave(`旧版阶段或升级进度无法可靠换算为新版${NAMES.curvatureShort}与${NAMES.strongForceShort}。请保留原存档。`)
     }
     const phase = raw.stageId === 0 ? '0A' : '0B'
     return {
@@ -204,15 +205,15 @@ export function deserializeSave(raw: unknown, config: GameConfig): DeserializeRe
   }
 
   if (typeof data.autoCondense !== 'boolean') return invalid('自动凝聚设置非法')
-  if (typeof data.reheatProgress !== 'string' || !isDecimalText(data.reheatProgress)) return invalid('再加热进度非法')
+  if (typeof data.reheatProgress !== 'string' || !isDecimalText(data.reheatProgress)) return invalid(NAMES.stages['0D'] + '进度非法')
   const rawProgress = D(data.reheatProgress)
-  if (!rawProgress.isFinite()) return invalid('再加热进度非法')
+  if (!rawProgress.isFinite()) return invalid(NAMES.stages['0D'] + '进度非法')
   state.reheatProgress = rawProgress.max(0).min(1)
   const originalLevels = state.upgradeLevels
   let phaseIndex = PHASES.indexOf(phase)
   if (originalLevels.spacetimeCurvature > 0) phaseIndex = Math.max(phaseIndex, 1)
   if (originalLevels.inflation > 0) phaseIndex = Math.max(phaseIndex, 2)
-  if (hasParticles && phaseIndex < 3) return invalid('再加热前的存档含基本粒子库存，无法确认进度')
+  if (hasParticles && phaseIndex < 3) return invalid(`${NAMES.stages['0D']}前的存档含${NAMES.catalog}库存，无法确认进度`)
   state.phase = PHASES[phaseIndex]
   corrected ||= phase !== state.phase
   if (phaseIndex >= 1 && originalLevels.gravity !== 1) {
@@ -230,7 +231,7 @@ export function deserializeSave(raw: unknown, config: GameConfig): DeserializeRe
   state.autoCondense = state.phase === '0C' && data.autoCondense
   corrected ||= state.autoCondense !== data.autoCondense
   if (state.phase === 'complete' && countCompletedParticles(state, config) !== PARTICLES.length) {
-    return invalid('已结算的存档缺少完整的基本粒子记录')
+    return invalid(`已结算的存档缺少完整的${NAMES.catalog}记录`)
   }
 
   if (!isRecord(data.stats)) return invalid('统计数据格式错误')

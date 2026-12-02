@@ -8,6 +8,19 @@ const create = () => new GameEngine(makeTestConfig())
 const view = (engine: GameEngine, dev = false) => buildSnapshot(engine, { dev })
 
 describe('新版只读界面快照', () => {
+  it('暴胀 HUD 显示四档实际尺度，Canvas 取得有界的对数增长', () => {
+    const engine = create()
+    engine.setDevPhase('0C')
+    engine.injectResource('energy', '1e12')
+    const levels = [[0, '10⁰'], [9, '10⁹'], [18, '10¹⁸'], [26, '10²⁶']] as const
+    for (const [index, [exponent, scale]] of levels.entries()) {
+      if (index > 0) expect(engine.buyUpgrade('inflation')).toBe(true)
+      const snapshot = view(engine)
+      expect(snapshot.universe.scale).toBe(scale)
+      expect(snapshot.visual.spaceGrowth).toBeCloseTo(0.23 + 0.77 * exponent / 26, 12)
+      expect(snapshot.visual.spaceGrowth).toBeLessThanOrEqual(1)
+    }
+  })
   it('开局显示资源、阶段目标与引力，宇宙年龄和产量按单位展示', () => {
     const engine = create()
     engine.injectResource('energy', '1234')
@@ -18,22 +31,26 @@ describe('新版只读界面快照', () => {
     expect(snapshot.universe.timeFlow).toBe('0.1 tₚ/秒')
     expect(snapshot.resources[0]).toMatchObject({ amount: '1,234', rate: '1' })
     expect(snapshot.upgrades).toHaveLength(1)
+    expect(snapshot.particles).toHaveLength(17)
+    expect(snapshot.particles.every(particle => !particle.canBuy)).toBe(true)
     expect(snapshot.upgrades[0]).toMatchObject({ id: 'gravity', cost: '5', canBuy: true })
     expect(snapshot.manual.expansion.canBuy).toBe(false)
     expect(snapshot.meta.temporaryBalance).toBe(true)
     expect(snapshot.dev).toBe(true)
   })
 
-  it('引力买下后显示曲率，并在膨胀开始后展示差额价格', () => {
+  it('引力买下后显示曲率，膨胀后按缺少弦模的实际数量显示购买条件', () => {
     const engine = create()
     engine.injectResource('energy', '115')
     engine.buyUpgrade('gravity')
     expect(view(engine).upgrades[1]).toMatchObject({ id: 'spacetimeCurvature', unlocked: false })
     engine.buyUpgrade('expansion')
     expect(view(engine).upgrades).toHaveLength(1)
-    expect(view(engine).upgrades[0]).toMatchObject({ unlocked: true, canBuy: true, needsTopUp: true, total: '60' })
+    expect(view(engine).upgrades[0]).toMatchObject({ unlocked: true, canBuy: false, shortfall: '还需 1 弦模', cost: '50' })
     expect(view(engine).stage.progressText).toBe('0 / 8 级')
-    engine.buyUpgrade('spacetimeCurvature', '60')
+    engine.condenseManually(1)
+    expect(view(engine).upgrades[0]).toMatchObject({ canBuy: true, shortfall: '' })
+    expect(engine.buyUpgrade('spacetimeCurvature')).toBe(true)
     expect(view(engine).stage.progress).toBe(1 / 8)
     expect(view(engine).universe.time).toMatch(/10⁻⁴³ 秒|10⁻⁴² 秒/)
   })
@@ -51,8 +68,8 @@ describe('新版只读界面快照', () => {
     engine.setDevPhase('0C')
     engine.state.reheatProgress = D('0.375')
     expect(view(engine).stage.progressText).toBe('37.5%')
-    expect(view(engine).particles).toHaveLength(1)
-    expect(view(engine).particles[0]).toMatchObject({ id: 'darkMatter', canBuy: false })
+    expect(view(engine).particles).toHaveLength(18)
+    expect(view(engine).particles.find(({ id }) => id === 'darkMatter')).toMatchObject({ canBuy: false })
     engine.setDevPhase('0D')
     expect(view(engine).particles).toHaveLength(18)
     expect(view(engine).universe.time).toBe('10⁻³² 秒')

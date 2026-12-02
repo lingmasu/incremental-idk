@@ -81,23 +81,24 @@ describe('0A 与 0B 购买', () => {
     expect(engine.getUpgradeQuote('strongForce')?.energy.eq('1e9')).toBe(true)
   })
 
-  it('弦模差额按小数精确补齐，确认上限或余额不足时无扣减', () => {
+  it('独立检查能量和小数弦模缺额，只有两个余额都满足才扣款', () => {
     const engine = create()
     engine.setDevPhase('0B')
-    engine.injectResource('energy', '57')
+    engine.injectResource('energy', '49')
     engine.injectResource('stringModes', '0.25')
     const quote = engine.getUpgradeQuote('spacetimeCurvature')!
     expect(quote.missingStrings.eq('0.75')).toBe(true)
-    expect(quote.totalEnergy.eq('57.5')).toBe(true)
-    expect(quote.missingEnergy.eq('0.5')).toBe(true)
-    expect(engine.buyUpgrade('spacetimeCurvature', '60')).toBe(false)
-    engine.injectResource('energy', '0.5')
+    expect(quote.missingEnergy.eq(1)).toBe(true)
     expect(engine.buyUpgrade('spacetimeCurvature')).toBe(false)
-    expect(engine.buyUpgrade('spacetimeCurvature', '57')).toBe(false)
-    expect(engine.state.resources.energy.eq('57.5')).toBe(true)
-    expect(engine.buyUpgrade('spacetimeCurvature', '57.5')).toBe(true)
+    expect(engine.state.resources.energy.eq(49)).toBe(true)
+    expect(engine.state.resources.stringModes.eq('0.25')).toBe(true)
+    engine.injectResource('energy', '11')
+    expect(Reflect.apply(engine.buyUpgrade, engine, ['spacetimeCurvature', '1e10'])).toBe(false)
+    expect(engine.state.resources.energy.eq(60)).toBe(true)
+    expect(engine.condenseManually(1)).toBe(true)
+    expect(engine.buyUpgrade('spacetimeCurvature')).toBe(true)
     expect(engine.state.resources.energy.eq(0)).toBe(true)
-    expect(engine.state.resources.stringModes.eq(0)).toBe(true)
+    expect(engine.state.resources.stringModes.eq('0.25')).toBe(true)
   })
 
   it('凝聚需付费，弦模每现实秒乘 0.99，购买强力后停止衰减', () => {
@@ -127,11 +128,13 @@ describe('0C 暴胀', () => {
   it('三级价格与尺度、流速和能量产出符合设计', () => {
     const engine = create()
     engine.setDevPhase('0C')
+    expect(computeCosmicScale(engine.state).eq(1)).toBe(true)
     engine.injectResource('energy', '1e12')
-    for (const [index, price] of ['5e9', '4e10', '3.2e11'].entries()) {
+    const levels = [['5e9', '1e9'], ['4e10', '1e18'], ['3.2e11', '1e26']]
+    for (const [index, [price, scale]] of levels.entries()) {
       expect(engine.getUpgradeQuote('inflation')?.energy.eq(price)).toBe(true)
       expect(engine.buyUpgrade('inflation')).toBe(true)
-      expect(computeCosmicScale(engine.state, engine.config).eq(10 ** (index + 1))).toBe(true)
+      expect(computeCosmicScale(engine.state).eq(scale)).toBe(true)
       expect(engine.getTimeFlowRate().eq(10 ** (index + 8))).toBe(true)
       expect(engine.getEnergyRate().eq(10 ** (index + 9))).toBe(true)
     }

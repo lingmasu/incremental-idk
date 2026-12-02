@@ -19,12 +19,18 @@ it('以 ×1、100ms 帧长从新档游玩完整第 0 阶段，无资源注入', 
         break
       case '0B': {
         const quote = engine.getUpgradeQuote('spacetimeCurvature')!
-        engine.buyUpgrade('spacetimeCurvature', quote.totalEnergy.toString())
+        // Condense whole units just before buying, so a frame of decay can't make the purchase unaffordable.
+        const units = quote.missingStrings.ceil().toNumber()
+        const condensationCost = engine.config.balance.stringModeCost
+        if (quote.available && engine.state.resources.energy.gte(quote.energy.add(quote.missingStrings.ceil().mul(condensationCost)))) {
+          for (let unit = 0; unit < units; unit += 1) expect(engine.condenseManually(1)).toBe(true)
+          expect(engine.buyUpgrade('spacetimeCurvature')).toBe(true)
+        }
         engine.buyUpgrade('strongForce')
         break
       }
       case '0C':
-        if (engine.state.resources.stringModes.lt(18)) engine.condenseManually(10)
+        if (engine.state.resources.stringModes.lt(PARTICLES.length)) engine.condenseManually(10)
         engine.buyUpgrade('inflation')
         break
       case '0D':

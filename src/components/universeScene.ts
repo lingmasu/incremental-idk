@@ -1,3 +1,4 @@
+import { NAMES } from '../config/names'
 import type { Phase } from '../config'
 
 export type SceneKind = 'singularity' | 'expansion' | 'inflation' | 'reheat' | 'entry'
@@ -19,14 +20,14 @@ export const expansionTransition: StageTransition = {
   to: 'expansion',
   durationMs: 2900,
   label: '0A → 0B',
-  title: '时空展开',
+  title: NAMES.transitions.expansion,
 }
 
 export const stageTransitions: Record<Exclude<Phase, '0A'>, StageTransition> = {
   '0B': expansionTransition,
-  '0C': { from: 'expansion', to: 'inflation', durationMs: 1400, label: '0B → 0C', title: '空间暴胀' },
-  '0D': { from: 'inflation', to: 'reheat', durationMs: 1700, label: '0C → 0D', title: '再加热开始' },
-  complete: { from: 'reheat', to: 'entry', durationMs: 1400, label: '0D → 第 1 阶段', title: '第 0 阶段结算' },
+  '0C': { from: 'expansion', to: 'inflation', durationMs: 1400, label: '0B → 0C', title: NAMES.transitions.inflation },
+  '0D': { from: 'inflation', to: 'reheat', durationMs: 1700, label: '0C → 0D', title: NAMES.transitions.reheat },
+  complete: { from: 'reheat', to: 'entry', durationMs: 1400, label: '0D → ' + NAMES.nextStage, title: NAMES.transitions.settlement },
 }
 
 export interface SceneObject {
@@ -259,7 +260,7 @@ function drawExpansion(
 export function drawUniverse(ctx: CanvasRenderingContext2D, frame: SceneFrame, objects: SceneObject[]): void {
   const { width, height, panX, panY, zoom, expansion } = frame
   const centerX = width * 0.5 + panX
-  const centerY = height * (width <= 700 ? 0.55 : 0.50) + panY
+  const centerY = height / 2 + panY
   const screenScale = zoom * Math.min(1.32, width / 515, height / 390)
   ctx.fillStyle = '#08090e'
   ctx.fillRect(0, 0, width, height)

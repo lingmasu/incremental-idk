@@ -7,6 +7,7 @@ const props = defineProps<{
   message: string | null
   loadError: string | null
   persistentStorage: boolean
+  pendingAction?: 'import' | 'overwrite'
 }>()
 
 const emit = defineEmits<{
@@ -15,7 +16,9 @@ const emit = defineEmits<{
   (event: 'export'): void
   (event: 'import', text: string): void
   (event: 'backup-original'): void
-  (event: 'confirm-overwrite'): void
+  (event: 'request-overwrite'): void
+  (event: 'confirm-action'): void
+  (event: 'cancel-action'): void
 }>()
 
 const fileInput = ref<HTMLInputElement | null>(null)
@@ -83,11 +86,23 @@ async function onFileChange(event: Event): Promise<void> {
         <button type="button" class="save-button" @click="emit('backup-original')">
           备份原存档
         </button>
-        <button type="button" class="save-button save-button-warn" @click="emit('confirm-overwrite')">
+        <button type="button" class="save-button save-button-warn" @click="emit('request-overwrite')">
           覆盖原存档并继续
         </button>
       </div>
     </template>
+
+    <section v-if="pendingAction" class="card" aria-labelledby="save-confirmation-heading">
+      <p id="save-confirmation-heading" class="save-status" role="status">
+        {{ pendingAction === 'import' ? '导入存档会覆盖当前进度。' : '将用当前进度覆盖无法恢复的原存档。' }}
+      </p>
+      <div class="save-actions">
+        <button type="button" class="save-button save-button-warn" @click="emit('confirm-action')">
+          {{ pendingAction === 'import' ? '确认导入' : '确认覆盖' }}
+        </button>
+        <button type="button" class="save-button" @click="emit('cancel-action')">取消</button>
+      </div>
+    </section>
   </section>
 </template>
 

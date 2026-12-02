@@ -1,4 +1,5 @@
 import { D, isDecimalText } from '../utils/bigNumber'
+import { NAMES } from './names'
 import { PHASES, type GameConfig, type UpgradeId } from './types'
 
 const upgradeIds: UpgradeId[] = ['gravity', 'expansion', 'spacetimeCurvature', 'strongForce', 'inflation']
@@ -12,7 +13,7 @@ function positiveDecimal(value: string): boolean {
 export function validateConfig(config: GameConfig): string[] {
   const errors: string[] = []
   if (config.resources.length !== 2 || !['energy', 'stringModes'].every(id => config.resources.some(item => item.id === id))) {
-    errors.push('资源必须分别定义能量与弦模')
+    errors.push(`资源必须分别定义${NAMES.resources.energy}与${NAMES.resources.stringModes}`)
   }
   if (config.stages.length !== PHASES.length || PHASES.some((phase, index) => config.stages[index]?.id !== phase)) {
     errors.push('阶段顺序无效')
@@ -46,13 +47,13 @@ export function validateConfig(config: GameConfig): string[] {
       }
     }
     if (upgrade.stringsPerLevel !== undefined && (!Number.isSafeInteger(upgrade.stringsPerLevel) || upgrade.stringsPerLevel < 0)) {
-      errors.push(upgrade.id + ' 的弦模消耗无效')
+      errors.push(`${upgrade.id} 的${NAMES.resources.stringModes}消耗无效`)
     }
   }
   for (const [key, value] of Object.entries(config.balance)) {
     const valid = typeof value === 'string' ? positiveDecimal(value) : Number.isSafeInteger(value) && value > 0
     if (!valid) errors.push(key + ' 必须为有限正数')
   }
-  if (D(config.balance.stringRetentionPerSecond).gt(1)) errors.push('每秒弦模保留比例不能超过 1')
+  if (D(config.balance.stringRetentionPerSecond).gt(1)) errors.push(`每秒${NAMES.resources.stringModes}保留比例不能超过 1`)
   return errors
 }

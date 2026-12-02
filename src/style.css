@@ -39,29 +39,38 @@ input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 
 .app-shell {
   --shell-inset: clamp(16px, 2.2vw, 36px);
+  --scene-inset: 14px;
+  position: relative;
+  isolation: isolate;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
-  gap: 0.72rem;
-  height: max(480px, 100vh);
-  height: max(480px, 100dvh);
-  padding: 0 var(--shell-inset) max(13px, env(safe-area-inset-bottom));
+  gap: 0.55rem;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  padding: max(5px, env(safe-area-inset-top)) max(var(--shell-inset), env(safe-area-inset-right))
+    max(10px, env(safe-area-inset-bottom)) max(var(--shell-inset), env(safe-area-inset-left));
 }
-.top-bar { min-width: 0; }
+.top-bar {
+  min-width: 0;
+  position: relative;
+  z-index: 1;
+  text-shadow: 0 1px 7px #08090e;
+}
 .app-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 0.6rem;
-  min-height: 62px;
-  border-bottom: 1px solid var(--border);
-  margin-bottom: 0.65rem;
+  min-height: 43px;
+  margin-bottom: 0.38rem;
 }
 .brand,
 .utility-bar { display: flex; align-items: center; gap: 0.52rem; }
 .brand { gap: 0.68rem; }
 .brand h1 {
   margin: 0;
-  font-size: 1.24rem;
+  font-size: 1.08rem;
   font-weight: 650;
   letter-spacing: 0.01em;
   line-height: 1.12;
@@ -69,14 +78,14 @@ input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .brand-mark {
   display: grid;
   place-items: center;
-  width: 34px;
-  height: 34px;
+  width: 29px;
+  height: 29px;
   flex: none;
   border: 1px solid #624439;
   border-radius: 8px;
   color: var(--accent);
-  background: #21191c;
-  font-size: 1.45rem;
+  background: #21191cba;
+  font-size: 1.2rem;
   line-height: 1;
 }
 .chrome-button {
@@ -89,7 +98,7 @@ input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
   border: 1px solid var(--border);
   border-radius: 6px;
   color: #d9d6db;
-  background: var(--bg-soft);
+  background: #10121ab8;
   font-size: 0.77rem;
   white-space: nowrap;
   cursor: pointer;
@@ -114,33 +123,17 @@ input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 }
 
 .viewport {
-  --scene-inset: clamp(16px, 2vw, 32px);
   position: relative;
   min-width: 0;
   min-height: 0;
-  overflow: hidden;
-  border: 1px solid #302b35;
-  border-radius: 9px;
-  background: #08090e;
-}
-.viewport-corners {
-  position: absolute;
-  inset: 9px;
-  color: #65525a;
   pointer-events: none;
-  background:
-    linear-gradient(currentColor 0 0) top left / 12px 1px,
-    linear-gradient(currentColor 0 0) top left / 1px 12px,
-    linear-gradient(currentColor 0 0) top right / 12px 1px,
-    linear-gradient(currentColor 0 0) top right / 1px 12px,
-    linear-gradient(currentColor 0 0) bottom left / 12px 1px,
-    linear-gradient(currentColor 0 0) bottom left / 1px 12px,
-    linear-gradient(currentColor 0 0) bottom right / 12px 1px,
-    linear-gradient(currentColor 0 0) bottom right / 1px 12px;
-  background-repeat: no-repeat;
 }
-.stage-heading, .resources, .telemetry { position: absolute; pointer-events: none; }
-.stage-heading { top: var(--scene-inset); left: var(--scene-inset); }
+.stage-heading, .resources, .telemetry {
+  position: absolute;
+  pointer-events: auto;
+  text-shadow: 0 1px 6px #08090e, 0 0 12px #08090e;
+}
+.stage-heading { top: var(--scene-inset); left: 0; }
 .stage-label {
   display: flex;
   align-items: center;
@@ -167,11 +160,11 @@ input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .resources {
   display: flex;
   top: var(--scene-inset);
-  right: var(--scene-inset);
+  right: 0;
   margin: 0;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: #0e1017ed;
+  border: 1px solid #3b414e85;
+  border-radius: 8px;
+  background: linear-gradient(120deg, #11131bbd, #10121aa6);
 }
 .resource {
   min-width: 124px;
@@ -189,10 +182,11 @@ input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 }
 .resource .resource-rate { font: 0.69rem var(--mono); color: var(--ok); }
 .telemetry {
-  left: var(--scene-inset);
+  left: 0;
   bottom: var(--scene-inset);
   max-width: calc(100% - 185px);
   font-size: 0.72rem;
+  background: linear-gradient(90deg, #08090ec9, #08090e40);
 }
 .telemetry dl {
   display: flex;
@@ -217,6 +211,7 @@ input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
   border: 1px solid #63463e;
   border-radius: 8px;
   background: #12131bef;
+  pointer-events: auto;
 }
 .settlement h3 { margin: 0 0 0.7rem; font-size: 1rem; color: var(--accent); }
 .settlement dl { display: flex; gap: 0.65rem 1rem; flex-wrap: wrap; margin: 0; }
@@ -228,15 +223,17 @@ input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .settlement li strong { color: var(--ok); }
 
 .action-bar {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 0.65rem 0.82rem 0.72rem;
-  background: var(--bg-soft);
+  padding: 0.45rem 0 0.25rem;
+  background: linear-gradient(0deg, #08090ee0, #08090e20);
+  text-shadow: 0 1px 6px #08090e;
 }
+.action-button { text-shadow: none; }
 .stage-goal { width: min(460px, 47%); min-width: 0; }
 .goal-top, .manual-actions, .manual-buttons { display: flex; align-items: center; gap: 0.55rem; }
 .goal-top { justify-content: space-between; }
@@ -299,15 +296,16 @@ input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .scene-overlay { transition: opacity 240ms ease; }
 .is-transitioning .scene-overlay { opacity: 0; pointer-events: none; }
 .transition-caption {
-  position: absolute;
+  position: fixed;
   left: 50%;
-  bottom: 8%;
+  bottom: max(9%, env(safe-area-inset-bottom));
   width: max-content;
   transform: translateX(-50%);
   color: #f3ceba;
   text-align: center;
   pointer-events: none;
-  animation: caption-fade 450ms ease both;
+  text-shadow: 0 1px 12px #08090e, 0 0 22px #08090e;
+  animation: caption-fade 450ms 620ms ease both;
 }
 .transition-caption span { display: block; font: 0.74rem var(--mono); letter-spacing: 0.12em; }
 .transition-caption strong { display: block; margin-top: 0.29rem; font-size: 1.2rem; letter-spacing: 0.17em; }
@@ -340,8 +338,6 @@ input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
   background: var(--bg-soft);
 }
 .advancement-setting small { grid-column: 1 / -1; color: var(--muted); }
-.purchase-confirmation { font-size: 0.86rem; }
-.purchase-confirmation p { margin: 0.6rem 0; }
 .game-notice {
   position: fixed;
   z-index: 2;
@@ -365,28 +361,26 @@ input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 @media (max-width: 700px) {
   .app-shell {
     --shell-inset: 10px;
-    height: max(640px, 100vh);
-    height: max(640px, 100dvh);
+    --scene-inset: 8px;
     padding-bottom: max(10px, env(safe-area-inset-bottom));
     gap: 0.4rem;
   }
-  .app-header { min-height: 49px; margin-bottom: 0.5rem; }
+  .app-header { min-height: 38px; margin-bottom: 0.25rem; }
   .brand { gap: 0.43rem; }
   .brand h1 { font-size: 1.02rem; }
   .brand-mark { width: 27px; height: 27px; border-radius: 6px; font-size: 1.16rem; }
   .utility-bar { gap: 0.27rem; flex-wrap: wrap; justify-content: flex-end; }
   .utility-bar .chrome-button { min-height: 34px; padding-inline: 0.48rem; }
   .menu-icon { display: none; }
-  .viewport { --scene-inset: 15px; }
   .stage-heading h2 { font-size: clamp(1.22rem, 5vw, 1.65rem); }
   .stage-heading p { font-size: 0.72rem; }
-  .resources { left: var(--scene-inset); right: auto; top: 92px; max-width: calc(100% - 30px); }
+  .resources { left: 0; right: auto; top: 78px; max-width: 100%; }
   .resource { min-width: 96px; max-width: 48vw; padding: 0.42rem 0.61rem; }
   .resource .resource-amount { font-size: 1.1rem; }
-  .telemetry { bottom: 60px; max-width: calc(100% - 30px); font-size: 0.66rem; }
+  .telemetry { bottom: 50px; max-width: 100%; font-size: 0.66rem; }
   .telemetry dl > div { padding-inline: 0.55rem; }
   .event-hint { margin-bottom: 0.32rem; }
-  .action-bar { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.48rem; padding: 0.53rem 0.64rem; }
+  .action-bar { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.38rem; padding-block: 0.28rem; }
   .stage-goal { width: 100%; }
   .manual-actions { justify-content: space-between; }
   .manual-copy { text-align: left; }
@@ -398,15 +392,30 @@ input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
   .game-notice { top: 58px; }
 }
 
-@media (max-width: 700px) and (max-height: 735px) {
-  .resources { top: 81px; }
+@media (orientation: landscape) and (max-height: 480px) {
+  .app-shell { --scene-inset: 5px; --shell-inset: 12px; gap: 0.25rem; }
+  .app-header { min-height: 35px; margin-bottom: 0.21rem; }
+  .stage-heading h2 { font-size: 1.23rem; margin-block: 0.2rem; }
+  .resources { left: auto; right: 0; top: var(--scene-inset); }
+  .resource { min-width: 97px; padding: 0.2rem 0.55rem; }
+  .resource .resource-amount { margin-block: 0.17rem 0.1rem; font-size: 1rem; }
+  .telemetry { bottom: var(--scene-inset); max-width: calc(100% - 145px); font-size: 0.64rem; }
+  .telemetry dl { padding-top: 0.25rem; }
+  .telemetry dl > div { padding-inline: 0.47rem; }
+  .action-bar { display: flex; gap: 0.55rem; padding-block: 0.15rem; }
+  .stage-goal { width: min(360px, 42%); }
+  .manual-actions { flex-shrink: 0; gap: 0.56rem; }
+  .manual-buttons { flex-wrap: nowrap; }
+  .action-button { min-height: 34px; }
+  .settlement { top: 51%; }
 }
 
-@media (min-width: 701px) and (max-height: 600px) {
-  .app-header { min-height: 42px; margin-bottom: 0.37rem; }
-  .app-shell { gap: 0.45rem; padding-bottom: 9px; }
-  .viewport { --scene-inset: 15px; }
-  .action-bar { padding-block: 0.48rem; }
+@media (orientation: portrait) and (max-width: 700px) and (max-height: 720px) {
+  .stage-heading { max-width: calc(50% - 5px); }
+  .stage-heading h2 { font-size: 1.12rem; margin-block: 0.26rem; }
+  .resources { left: auto; right: 0; top: var(--scene-inset); width: calc(50% - 5px); }
+  .resource { min-width: 0; width: 50%; padding: 0.34rem 0.42rem; }
+  .resource .resource-rate { font-size: 0.62rem; }
 }
 
 @media (prefers-reduced-motion: reduce) {

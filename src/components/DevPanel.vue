@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { NAMES } from '../config/names'
 import { GAME_CONFIG } from '../config'
 import { useGameStore } from '../stores/game'
 
@@ -14,13 +15,13 @@ const emit = defineEmits<{ preview: [] }>()
 
     <div class="dev-row">
       <button type="button" class="dev-button" @click="store.devInject('energy', '1000')">
-        +1,000 Eₚ
+        +1,000 {{ NAMES.units.energy }}
       </button>
       <button type="button" class="dev-button" @click="store.devInject('energy', '1e6')">
-        +1e6 Eₚ
+        +1e6 {{ NAMES.units.energy }}
       </button>
       <button type="button" class="dev-button" @click="store.devInject('stringModes', '100')">
-        +100 弦模
+        +100 {{ NAMES.resources.stringModes }}
       </button>
     </div>
 

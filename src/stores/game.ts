@@ -4,7 +4,7 @@ import { GAME_CONFIG, type ParticleId, type Phase, type ResourceId, type Upgrade
 import { GameEngine } from '../game/engine'
 import { DEFAULT_SAVE_KEY, type DeserializeResult } from '../game/save'
 import { SETTINGS_KEY, SaveController, type ImportOutcome } from '../game/saveController'
-import { buildSnapshot, describePurchase, formatOffline } from '../game/snapshot'
+import { buildSnapshot, formatOffline } from '../game/snapshot'
 import type { AdvancementMode, OfflineResult } from '../game/types'
 import { createBrowserSaveStorage } from '../storage/browserStorage'
 
@@ -116,28 +116,19 @@ export const useGameStore = defineStore('game', () => {
     hiddenAt = null
   }
 
-  function buy(id: UpgradeId, authorizedEnergy?: string): boolean {
+  function buy(id: UpgradeId): boolean {
     const phase = engine.state.phase
     const sourceEnergy = id === 'expansion' ? snapshot.value.visual.energyIntensity : undefined
-    const purchased = engine.buyUpgrade(id, authorizedEnergy)
+    const purchased = engine.buyUpgrade(id)
     publishPhase(phase, sourceEnergy)
     return purchased
   }
 
-  function buyParticle(id: ParticleId, authorizedEnergy?: string): boolean {
+  function buyParticle(id: ParticleId): boolean {
     const phase = engine.state.phase
-    const purchased = engine.buyParticle(id, authorizedEnergy)
+    const purchased = engine.buyParticle(id)
     publishPhase(phase)
     return purchased
-  }
-
-  function getUpgradeOffer(id: UpgradeId) {
-    const quote = engine.getUpgradeQuote(id)
-    return quote ? describePurchase(quote, GAME_CONFIG) : null
-  }
-
-  function getParticleOffer(id: ParticleId) {
-    return describePurchase(engine.getParticleQuote(id), GAME_CONFIG)
   }
 
   function condense(count: 1 | 10): void {
@@ -253,7 +244,7 @@ export const useGameStore = defineStore('game', () => {
 
   return {
     snapshot, phaseTransition, offlineSummary, advancementMode, storagePersistent, loadError, autoSaveEnabled,
-    lastSavedAt, saveMessage, start, stop, buy, buyParticle, getUpgradeOffer, getParticleOffer, condense,
+    lastSavedAt, saveMessage, start, stop, buy, buyParticle, condense,
     setAutoCondense, setAdvancementMode, breakthrough, toggleAutoSave, saveNow, exportSaveJson, exportOriginalSaveText,
     confirmOverwrite, checkImport, importSave, devInject, devSetPhase, devSetSpeed, devFastForward, devDumpState,
   }

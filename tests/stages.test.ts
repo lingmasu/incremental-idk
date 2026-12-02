@@ -26,7 +26,7 @@ describe('子阶段与大阶段推进', () => {
     expect(engine.state.resources.energy.eq('2e11')).toBe(true)
   })
 
-  it('0C 到 0D 转移时关闭自动凝聚，0D 通过首次购买差额补齐避免卡死', () => {
+  it('0C 到 0D 转移时关闭自动凝聚，能量充足也不能绕过首次购买的弦模门槛', () => {
     const engine = create()
     engine.setDevPhase('0C')
     engine.setAutoCondense(true)
@@ -37,11 +37,30 @@ describe('子阶段与大阶段推进', () => {
     expect(engine.condenseManually(1)).toBe(false)
     engine.setAutoCondense(true)
     expect(engine.state.autoCondense).toBe(false)
-    expect(engine.buyParticle('photon', '500000000010')).toBe(false)
-    engine.simulate(0.1)
     expect(engine.buyParticle('photon')).toBe(false)
-    expect(engine.buyParticle('photon', '500000000010')).toBe(true)
-    expect(engine.state.particles.photon.eq(1000)).toBe(true)
+    engine.simulate(0.1)
+    const energy = engine.state.resources.energy
+    expect(engine.getParticleQuote('photon').missingEnergy.eq(0)).toBe(true)
+    expect(engine.getParticleQuote('photon').missingStrings.eq(1)).toBe(true)
+    expect(engine.buyParticle('photon')).toBe(false)
+    expect(engine.state.resources.energy.eq(energy)).toBe(true)
+    expect(engine.state.resources.stringModes.eq(0)).toBe(true)
+    expect(engine.state.particles.photon.eq(0)).toBe(true)
+    expect(engine.state.unlockedParticles.photon).toBe(false)
+    expect(engine.state.firstParticle).toBeNull()
+  })
+
+  it('首次购买耗尽弦模后，重复购买仍只消耗既定能量', () => {
+    const engine = create()
+    engine.setDevPhase('0D')
+    engine.injectResource('energy', '2.5e12')
+    engine.injectResource('stringModes', 1)
+    expect(engine.buyParticle('photon')).toBe(true)
+    expect(engine.state.resources.energy.eq('2e12')).toBe(true)
+    expect(engine.state.resources.stringModes.eq(0)).toBe(true)
+    expect(engine.buyParticle('photon')).toBe(true)
+    expect(engine.state.resources.energy.eq(0)).toBe(true)
+    expect(engine.state.particles.photon.eq(2000)).toBe(true)
   })
 
   it.each(['auto', 'manual'] as const)('%s 购买全部 18 种，重复购买、库存、首个有效粒子与幂等结算', mode => {

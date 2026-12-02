@@ -1,5 +1,7 @@
-import { PARTICLES, STARTER_PARTICLES, type GameConfig, type ParticleId, type Phase, type UpgradeId } from '../config'
-import { D, formatNumber, log10Number, type Decimal } from '../utils/bigNumber'
+import { NAMES } from '../config/names'
+import { INFLATION_SCALE_EXPONENTS } from '../config/upgrades'
+import { PARTICLES, STARTER_PARTICLES, type ParticleId, type Phase, type UpgradeId } from '../config'
+import { D, formatNumber, formatPowerOfTen, log10Number, type Decimal } from '../utils/bigNumber'
 import type { GameEngine } from './engine'
 import { computeCosmicScale, computeDarkMatterMultiplier, computeUniverseTime } from './production'
 import { countCompletedParticles, getStarterLevels, getTotalParticles, isBreakthroughReady } from './stages'
@@ -18,13 +20,7 @@ export interface PurchaseSnapshot {
   canBuy: boolean
   cost: string
   stringCost: string
-  needsTopUp: boolean
-  missingStrings: string
-  topUpEnergy: string
-  total: string
-  energyShortfall: string
-  maximumTotal: string
-  authorizedEnergy: string
+  shortfall: string
 }
 
 export interface UpgradeSnapshot extends PurchaseSnapshot {
@@ -48,7 +44,6 @@ export interface ParticleSnapshot extends PurchaseSnapshot {
   unlocked: boolean
 }
 
-const superscript = '⁰¹²³⁴⁵⁶⁷⁸⁹'
 function formatUniverseTime(seconds: Decimal): string {
   let exponent = seconds.exponent
   let mantissa = Number(seconds.mantissa.toFixed(2))
@@ -56,8 +51,7 @@ function formatUniverseTime(seconds: Decimal): string {
     exponent += 1
     mantissa = 1
   }
-  const power = String(exponent).replace(/[-0-9]/g, digit => digit === '-' ? '⁻' : superscript[Number(digit)])
-  return (mantissa === 1 ? '' : mantissa + ' × ') + '10' + power + ' 秒'
+  return (mantissa === 1 ? '' : mantissa + ' × ') + formatPowerOfTen(exponent) + ' 秒'
 }
 
 export function formatDuration(totalSeconds: number): string {
@@ -77,19 +71,15 @@ export function formatOffline(result: OfflineResult) {
   }
 }
 
-export function describePurchase(quote: PurchaseQuote, config: GameConfig): PurchaseSnapshot {
-  const maximumTotal = quote.energy.add(quote.strings.mul(config.balance.stringModeCost))
+function describePurchase(quote: PurchaseQuote): PurchaseSnapshot {
+  const deficits = []
+  if (quote.missingStrings.gt(0)) deficits.push(formatNumber(quote.missingStrings, 3) + ' ' + NAMES.resources.stringModes)
+  if (quote.missingEnergy.gt(0)) deficits.push(formatNumber(quote.missingEnergy, 3) + ' ' + NAMES.units.energy)
   return {
-    canBuy: quote.available && quote.missingEnergy.eq(0),
+    canBuy: quote.available && deficits.length === 0,
     cost: formatNumber(quote.energy),
     stringCost: formatNumber(quote.strings, 1),
-    needsTopUp: quote.missingStrings.gt(0),
-    missingStrings: formatNumber(quote.missingStrings, 3),
-    topUpEnergy: formatNumber(quote.missingStrings.mul(config.balance.stringModeCost), 3),
-    total: formatNumber(quote.totalEnergy, 3),
-    energyShortfall: formatNumber(quote.missingEnergy, 3),
-    maximumTotal: formatNumber(maximumTotal, 3),
-    authorizedEnergy: maximumTotal.toString(),
+    shortfall: deficits.length ? '还需 ' + deficits.join('、') : '',
   }
 }
 
@@ -104,7 +94,9 @@ export function buildSnapshot(engine: GameEngine, { dev }: { dev: boolean }) {
   const stable = phase === '0C' || phase === '0D' || phase === 'complete'
   const energyRate = engine.getEnergyRate()
   const timeFlow = engine.getTimeFlowRate()
-  const scale = computeCosmicScale(state, config)
+  const scale = computeCosmicScale(state)
+  // Preserve the 0B framing and map only log-scale growth into the Canvas input range.
+  const inflationGrowth = Math.min(1, Math.max(0, log10Number(scale) / INFLATION_SCALE_EXPONENTS[3]))
   const particleTypes = countCompletedParticles(state, config)
   const darkBonus = computeDarkMatterMultiplier(state, config).sub(1).mul(100)
   const breakout = isBreakthroughReady(state, config)
@@ -115,23 +107,23 @@ export function buildSnapshot(engine: GameEngine, { dev }: { dev: boolean }) {
   switch (phase) {
     case '0A':
       progress = resources.energy.div(expansion.energy).min(1).toNumber()
-      progressText = formatNumber(resources.energy) + ' / ' + formatNumber(expansion.energy) + ' Eₚ'
-      if (upgradeLevels.gravity) eventHint = '引力已解锁'
+      progressText = formatNumber(resources.energy) + ' / ' + formatNumber(expansion.energy) + ' ' + NAMES.units.energy
+      if (upgradeLevels.gravity) eventHint = NAMES.forces.gravity + '已解锁'
       break
     case '0B':
       progress = upgradeLevels.spacetimeCurvature / curvature.maxLevel
       progressText = upgradeLevels.spacetimeCurvature + ' / ' + curvature.maxLevel + ' 级'
-      eventHint = strongForce.available ? '曲率已满级，强力已开放' : '宇宙开始膨胀'
+      eventHint = strongForce.available ? `${NAMES.curvatureShort}已满级，${NAMES.strongForceShort}已开放` : NAMES.expansionStarted
       break
     case '0C':
       progress = state.reheatProgress.toNumber()
       progressText = (progress * 100).toFixed(1) + '%'
-      eventHint = '强力已购买，弦模已稳定'
+      eventHint = `${NAMES.strongForceShort}已购买，${NAMES.resources.stringModes}已稳定`
       break
     case '0D':
       progress = particleTypes / PARTICLES.length
       progressText = particleTypes + ' / ' + PARTICLES.length + ' 种'
-      eventHint = breakout ? '全部粒子已产生，可以突破' : '再加热开始，基本粒子已开放'
+      eventHint = breakout ? '全部粒子已产生，可以突破' : `${NAMES.transitions.reheat}，${NAMES.catalog}已开放`
       break
   }
 
@@ -144,7 +136,7 @@ export function buildSnapshot(engine: GameEngine, { dev }: { dev: boolean }) {
     .map(def => {
       const level = getUpgradeLevel(state, def)
       return {
-        ...describePurchase(engine.getUpgradeQuote(def.id)!, config),
+        ...describePurchase(engine.getUpgradeQuote(def.id)!),
         id: def.id,
         name: def.name,
         description: def.description,
@@ -152,15 +144,15 @@ export function buildSnapshot(engine: GameEngine, { dev }: { dev: boolean }) {
         maxLevel: def.maxLevel,
         maxed: level >= def.maxLevel,
         unlocked: phase === def.phase,
-        lockReason: '宇宙膨胀后开放',
+        lockReason: NAMES.upgrades.expansion + '后开放',
       }
     })
 
   const particles: ParticleSnapshot[] = PARTICLES
-    .filter(({ id }) => phase === '0D' || phase === 'complete' || phase === '0C' && id === 'darkMatter')
+    .filter(({ id }) => id !== 'darkMatter' || stable)
     .map(def => ({
       ...def,
-      ...describePurchase(engine.getParticleQuote(def.id), config),
+      ...describePurchase(engine.getParticleQuote(def.id)),
       stock: formatNumber(state.particles[def.id]),
       unlocked: state.unlockedParticles[def.id],
     }))
@@ -169,7 +161,7 @@ export function buildSnapshot(engine: GameEngine, { dev }: { dev: boolean }) {
     phase,
     energyIntensity: Math.min(1, Math.max(0, log10Number(resources.energy.add(1)) / 6)),
     stringCount: stringLog < 0 ? resources.stringModes.toNumber() * 4 : Math.min(48, stringLog * 8 + 4),
-    spaceGrowth: phase === '0B' ? 0.23 * progress : stable ? Math.min(1, 0.23 + log10Number(scale) / 4) : 0,
+    spaceGrowth: phase === '0B' ? 0.23 * progress : stable ? 0.23 + 0.77 * inflationGrowth : 0,
     particleTypes,
   }
 
@@ -184,7 +176,9 @@ export function buildSnapshot(engine: GameEngine, { dev }: { dev: boolean }) {
     particles,
     visual,
     manual: {
-      expansion: describePurchase(expansion, config),
+      expansion: describePurchase(expansion),
+      reheatStringShortfall: phase === '0C' && resources.stringModes.lt(PARTICLES.length)
+        ? formatNumber(D(PARTICLES.length).sub(resources.stringModes), 3) : null,
       gravityRequired: !upgradeLevels.gravity,
       canCondenseOne: resources.energy.gte(balance.stringModeCost),
       canCondenseTen: resources.energy.gte(D(balance.stringModeCost).mul(10)),
@@ -194,8 +188,8 @@ export function buildSnapshot(engine: GameEngine, { dev }: { dev: boolean }) {
     },
     universe: {
       time: formatUniverseTime(computeUniverseTime(state, config)),
-      timeFlow: formatNumber(timeFlow) + ' tₚ/秒',
-      scale: formatNumber(scale),
+      timeFlow: formatNumber(timeFlow) + ' ' + NAMES.units.planckTime + '/秒',
+      scale: formatPowerOfTen(scale.exponent),
       stable,
       energyPerPlanck: formatNumber(energyRate.div(timeFlow)),
       particleTypes,
@@ -203,7 +197,7 @@ export function buildSnapshot(engine: GameEngine, { dev }: { dev: boolean }) {
       stringLossRate: formatNumber(D(1).sub(balance.stringRetentionPerSecond).mul(100)),
       darkStock: formatNumber(state.particles.darkMatter),
       darkBonus: formatNumber(darkBonus),
-      forces: stable ? '引力、强力' : upgradeLevels.gravity ? '引力' : null,
+      forces: stable ? `${NAMES.forces.gravity}、${NAMES.strongForceShort}` : upgradeLevels.gravity ? NAMES.forces.gravity : null,
     },
     particlePrices: {
       batch: formatNumber(balance.particleBatch),

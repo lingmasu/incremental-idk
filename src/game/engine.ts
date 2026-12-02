@@ -51,19 +51,19 @@ export class GameEngine {
 
   getUpgradeQuote(id: UpgradeId) {
     const definition = this.getUpgradeDef(id)
-    return definition ? quoteUpgrade(this.state, this.config, definition) : null
+    return definition ? quoteUpgrade(this.state, definition) : null
   }
 
   getParticleQuote(id: ParticleId) {
     const first = !this.state.unlockedParticles[id]
     const { particleFirstCost, particleRepeatCost } = this.config.balance
-    return quotePurchase(this.state, this.config, this.state.phase === '0D',
+    return quotePurchase(this.state, this.state.phase === '0D',
       D(first ? particleFirstCost : particleRepeatCost), D(first ? 1 : 0))
   }
 
-  buyUpgrade(id: UpgradeId, authorizedTopUp: string | null = null): boolean {
+  buyUpgrade(id: UpgradeId): boolean {
     const quote = this.getUpgradeQuote(id)
-    if (!quote || !chargePurchase(this.state, quote, authorizedTopUp)) return false
+    if (!quote || !chargePurchase(this.state, quote)) return false
     if (id === 'expansion') {
       this.state.phase = '0B'
     } else if (id === 'strongForce') {
@@ -75,9 +75,9 @@ export class GameEngine {
     return true
   }
 
-  buyParticle(id: ParticleId, authorizedTopUp: string | null = null): boolean {
+  buyParticle(id: ParticleId): boolean {
     if (!Object.hasOwn(this.state.particles, id)) return false
-    if (!chargePurchase(this.state, this.getParticleQuote(id), authorizedTopUp)) return false
+    if (!chargePurchase(this.state, this.getParticleQuote(id))) return false
     this.state.unlockedParticles[id] = true
     this.state.particles[id] = this.state.particles[id].add(this.config.balance.particleBatch)
     if (this.state.firstParticle === null && isStarterParticle(id)) this.state.firstParticle = id
