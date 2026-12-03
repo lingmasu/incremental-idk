@@ -37,7 +37,7 @@ function buttonLabel(upgrade: UpgradeSnapshot): string {
         </div>
         <p class="upgrade-desc">{{ upgrade.description }}</p>
         <div class="upgrade-actions">
-          <span class="upgrade-cost">{{ upgrade.cost }} {{ NAMES.units.energy }}<span v-if="upgrade.stringCost !== '0'"> + {{ upgrade.stringCost }} {{ NAMES.resources.stringModes }}</span></span>
+          <span class="upgrade-cost">{{ upgrade.cost }} {{ NAMES.units.energy }}</span>
           <button
             class="buy-button"
             type="button"

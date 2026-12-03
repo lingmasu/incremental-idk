@@ -1,7 +1,8 @@
-import type { GameConfig } from '../config'
+import type { Decimals, GameConfig } from '../config'
+import { isDecimals } from '../config'
 import type { GameEngine } from './engine'
 import { createInitialState } from './initialState'
-import type { AdvancementMode, OfflineResult } from './types'
+import { settleOffline, type OfflineSummary } from './offline'
 import {
   DEFAULT_SAVE_KEY,
   parseSaveJson,
@@ -32,22 +33,21 @@ export interface SaveControllerOptions {
 
 export type RestoreOutcome =
   | { status: 'empty' }
-  | { status: 'restored'; savedAt: number; offline: OfflineResult | null; notice: string | null }
+  | { status: 'restored'; savedAt: number; offline: OfflineSummary; migrated: boolean }
   | { status: 'failed'; code: SaveErrorCode; message: string }
 
 export type SaveOutcome =
   | { ok: true; savedAt: number }
   | { ok: false; message: string }
 
-type ResetOutcome = { ok: true } | { ok: false; message: string }
-
 export type ImportOutcome =
-  | { ok: true; savedAt: number; persisted: boolean; offline: OfflineResult | null; notice: string | null }
+  | { ok: true; savedAt: number; persisted: boolean }
   | { ok: false; code: SaveErrorCode; message: string }
 
-interface SaveSettings {
+interface SettingsFile {
   autoSave: boolean
-  advancementMode: AdvancementMode
+  decimals: Decimals
+  updatedAt?: number
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -63,9 +63,11 @@ export class SaveController {
   private readonly autoSaveIntervalMs: number
   private readonly now: () => number
 
-  /** 自动保存开关（持久化在设置键中，与游戏存档分离） */
+  /** 自动保存开关（同时保存在设置键与游戏存档中） */
   autoSaveEnabled: boolean
-  advancementMode: AdvancementMode
+
+  /** 全局小数位数 2/3/4 */
+  decimals: Decimals
 
   /** 最近一次成功写入本地存档的时间戳；null 表示当前进度尚未写入 */
   lastSavedAt: number | null = null
@@ -90,7 +92,8 @@ export class SaveController {
     this.now = options.now ?? Date.now
     const settings = this.readSettings()
     this.autoSaveEnabled = settings.autoSave
-    this.advancementMode = settings.advancementMode
+    this.decimals = settings.decimals
+    this.engine.state.settings = { autoSave: settings.autoSave, decimals: settings.decimals }
     this.lastPersistAt = this.now()
   }
 
@@ -118,11 +121,18 @@ export class SaveController {
       return { status: 'failed', code: result.code, message: result.message }
     }
 
-    const loaded = this.applyLoadedSave(result)
+    const localSettings = this.readSettings()
+    if (!result.hasSettings || (localSettings.updatedAt ?? -1) >= result.savedAt) {
+      result.state.settings = { autoSave: localSettings.autoSave, decimals: localSettings.decimals }
+    }
+    this.engine.loadState(result.state)
+    this.applyStateSettings()
     this.lastSavedAt = result.savedAt
     this.lastPersistAt = this.now()
     this.clearRestoreFailure()
-    return { status: 'restored', savedAt: result.savedAt, ...loaded }
+    const offline = settleOffline(this.engine.state, this.config, result.savedAt, this.now())
+    if (this.autoSaveEnabled && (offline.applied || result.migrated)) this.saveNow()
+    return { status: 'restored', savedAt: this.lastSavedAt, offline, migrated: result.migrated }
   }
 
   /** 立即写入本地存档（手动保存或导入后按开关触发）；保存被暂停时拒绝写入。 */
@@ -138,6 +148,7 @@ export class SaveController {
     }
     this.lastSavedAt = savedAt
     this.lastPersistAt = savedAt
+    this.persistSettings()
     return { ok: true, savedAt }
   }
 
@@ -146,27 +157,11 @@ export class SaveController {
    * 解除保存暂停并立即写入一次，避免确认后仍处于未保存状态。
    */
   confirmOverwriteSave(): SaveOutcome {
-    const originalFailure = this.restoreFailure
+    const previousFailure = this.restoreFailure
     this.clearRestoreFailure()
-    const outcome = this.saveNow()
-    if (!outcome.ok) this.restoreFailure = originalFailure
-    return outcome
-  }
-
-  resetSave(): ResetOutcome {
-    const initialState = createInitialState()
-    try {
-      this.storage.removeItem(this.saveKey)
-    } catch {
-      return { ok: false, message: '无法删除当前存档，进度已保留' }
-    }
-    this.engine.loadState(initialState)
-    this.engine.setSpeedMultiplier(1)
-    this.clearRestoreFailure()
-    this.autoSaveErrorMessage = null
-    this.lastSavedAt = null
-    this.lastPersistAt = this.now()
-    return { ok: true }
+    const result = this.saveNow()
+    if (!result.ok) this.restoreFailure = previousFailure
+    return result
   }
 
   /** 读取未恢复成功的原始存档文本（用于覆盖前备份）；不存在或读取失败返回 null。 */
@@ -206,21 +201,35 @@ export class SaveController {
 
   setAutoSave(enabled: boolean): void {
     this.autoSaveEnabled = enabled
-    this.writeSettings()
+    this.engine.state.settings.autoSave = enabled
+    this.persistSettings()
   }
 
-  setAdvancementMode(mode: AdvancementMode): void {
-    this.advancementMode = mode
-    this.writeSettings()
+  setDecimals(decimals: Decimals): void {
+    if (!isDecimals(decimals)) return
+    this.decimals = decimals
+    this.engine.state.settings.decimals = decimals
+    this.persistSettings()
   }
 
-  private writeSettings(): void {
-    const settings: SaveSettings = { autoSave: this.autoSaveEnabled, advancementMode: this.advancementMode }
+  /** 硬重置：清空进度回到 0A，恢复默认设置并立即重写存档。 */
+  hardReset(): SaveOutcome {
+    const state = createInitialState(this.config)
+    const savedAt = this.now()
     try {
-      this.storage.setItem(this.settingsKey, JSON.stringify(settings))
+      this.storage.setItem(this.saveKey, serializeSaveJson(state, savedAt))
     } catch {
-      // 设置写入失败不影响游戏进行
+      return { ok: false, message: '写入本地存档失败，原进度已保留' }
     }
+    this.clearRestoreFailure()
+    this.engine.loadState(state)
+    this.engine.setSpeedMultiplier(1)
+    this.applyStateSettings()
+    this.lastSavedAt = savedAt
+    this.lastPersistAt = savedAt
+    this.autoSaveErrorMessage = null
+    this.persistSettings()
+    return { ok: true, savedAt }
   }
 
   /** 导出当前进度为 JSON 文本；只读，不修改本地存档。 */
@@ -241,7 +250,8 @@ export class SaveController {
     const result = parseSaveJson(text, this.config)
     if (!result.ok) return { ok: false, code: result.code, message: result.message }
 
-    const loaded = this.applyLoadedSave(result)
+    this.engine.loadState(result.state)
+    this.applyStateSettings()
     this.lastPersistAt = this.now()
     this.clearRestoreFailure()
 
@@ -249,17 +259,28 @@ export class SaveController {
     if (this.autoSaveEnabled) {
       persisted = this.saveNow().ok
     }
+    if (!persisted) this.persistSettings()
     // 未写入本地时，当前内存状态与本地存档不一致，界面应显示为未保存
     if (!persisted) this.lastSavedAt = null
-    return { ok: true, savedAt: result.savedAt, persisted, ...loaded }
+    return { ok: true, savedAt: result.savedAt, persisted }
   }
 
-  private applyLoadedSave(result: Extract<DeserializeResult, { ok: true }>) {
-    this.engine.loadState(result.state)
-    const offline = result.migrated ? null : this.engine.settleOffline((this.now() - result.savedAt) / 1000)
-    const completed = this.engine.completeReheat()
-    const notice = [result.notice, completed ? '已补结算第 0 阶段。' : null].filter(Boolean).join(' ') || null
-    return { offline, notice }
+  private applyStateSettings(): void {
+    this.autoSaveEnabled = this.engine.state.settings.autoSave
+    this.decimals = this.engine.state.settings.decimals
+  }
+
+  private persistSettings(): void {
+    const settings: SettingsFile = {
+      autoSave: this.autoSaveEnabled,
+      decimals: this.decimals,
+      updatedAt: this.now(),
+    }
+    try {
+      this.storage.setItem(this.settingsKey, JSON.stringify(settings))
+    } catch {
+      // 设置写入失败不影响游戏进行
+    }
   }
 
   private blockSaving(code: SaveErrorCode, message: string): void {
@@ -270,19 +291,19 @@ export class SaveController {
     this.restoreFailure = null
   }
 
-  private readSettings(): SaveSettings {
-    const defaults: SaveSettings = { autoSave: true, advancementMode: 'auto' }
+  private readSettings(): SettingsFile {
     try {
       const raw = this.storage.getItem(this.settingsKey)
-      if (raw === null) return defaults
+      if (raw === null) return { autoSave: true, decimals: 2 }
       const parsed: unknown = JSON.parse(raw)
-      if (!isRecord(parsed)) return defaults
+      if (!isRecord(parsed)) return { autoSave: true, decimals: 2 }
       return {
-        autoSave: typeof parsed.autoSave === 'boolean' ? parsed.autoSave : defaults.autoSave,
-        advancementMode: parsed.advancementMode === 'manual' ? 'manual' : 'auto',
+        autoSave: typeof parsed.autoSave === 'boolean' ? parsed.autoSave : true,
+        decimals: isDecimals(parsed.decimals) ? parsed.decimals : 2,
+        updatedAt: typeof parsed.updatedAt === 'number' && Number.isFinite(parsed.updatedAt) ? parsed.updatedAt : undefined,
       }
     } catch {
-      return defaults
+      return { autoSave: true, decimals: 2 }
     }
   }
 }

@@ -12,6 +12,6 @@ export const RESOURCES: ResourceDef[] = [
     id: 'stringModes',
     name: NAMES.resources.stringModes,
     symbol: NAMES.units.stringModes,
-    description: `弦的振动模式，用于解锁粒子类型。${NAMES.strongForceShort}解锁前不稳定，会衰减。`,
+    description: `弦的振动模式，用于解锁粒子类型。购买${NAMES.strongForceShort}后可手动凝聚。`,
   },
 ]

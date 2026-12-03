@@ -2,7 +2,7 @@
 import { NAMES } from './config/names'
 import { storeToRefs } from 'pinia'
 import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import type { ParticleId, UpgradeId } from './config'
+import { isDecimals, type ParticleId, type UpgradeId } from './config'
 import BgmPlayer from './components/BgmPlayer.vue'
 import DevPanel from './components/DevPanel.vue'
 import GameDialog from './components/GameDialog.vue'
@@ -16,13 +16,14 @@ import { stageTransitions, type StageTransition } from './components/universeTim
 import { useGameStore } from './stores/game'
 
 const store = useGameStore()
-const { snapshot, autoSaveEnabled, lastSavedAt, saveMessage, loadError, storagePersistent, advancementMode,
+const { snapshot, autoSaveEnabled, lastSavedAt, saveMessage, loadError, storagePersistent, decimals,
   offlineSummary, phaseTransition } =
   storeToRefs(store)
 
 const scene = ref<InstanceType<typeof UniverseScene> | null>(null)
 const saves = ref<InstanceType<typeof GameDialog> | null>(null)
 const settings = ref<InstanceType<typeof GameDialog> | null>(null)
+const theory = ref<InstanceType<typeof GameDialog> | null>(null)
 const developer = ref<InstanceType<typeof GameDialog> | null>(null)
 const devButton = ref<HTMLButtonElement | null>(null)
 const viewport = ref<HTMLElement | null>(null)
@@ -54,7 +55,7 @@ watch(() => snapshot.value.manual.gravityRequired, (required, previous) => {
 function startTransition(effect: StageTransition, preview: boolean, sourceEnergy?: number): void {
   if (preview && transition.value) return
   showParticles.value = false
-  for (const panel of [saves, settings, developer]) panel.value?.close()
+  for (const panel of [saves, settings, theory, developer]) panel.value?.close()
   if (!scene.value?.playTransition(effect, preview, sourceEnergy)) focusAfterTransition(preview)
 }
 
@@ -71,8 +72,8 @@ function toggleComparison(): void {
   scene.value?.captureComparison(comparisonLocked.value)
 }
 
-function condense(count: 1 | 10): void {
-  if (store.condense(count)) scene.value?.playCondensation()
+function condense(): void {
+  if (store.condense()) scene.value?.playCondensation()
 }
 
 function focusAfterTransition(preview: boolean): void {
@@ -133,8 +134,21 @@ function confirmSaveAction(): void {
   else if (store.resetSave()) {
     showParticles.value = false
     purchaseFeedback.value = ''
+    visualQuality.value = 'auto'
     scene.value?.resetView()
   }
+}
+
+function requestHardReset(): void {
+  if (transition.value) return
+  settings.value?.close()
+  pendingSave.value = { type: 'reset' }
+  saves.value?.open()
+}
+
+function changeDecimals(event: Event): void {
+  const value = Number((event.target as HTMLSelectElement).value)
+  if (isDecimals(value)) store.setDecimals(value)
 }
 
 function onSaveDialogClose(): void {
@@ -160,6 +174,7 @@ function handleImport(text: string): void {
           <button type="button" class="chrome-button" :aria-pressed="showParticles" @click="!transition && (showParticles = !showParticles)">
             {{ showParticles ? '宇宙场景' : NAMES.catalog }}
           </button>
+          <button type="button" class="chrome-button" @click="openPanel(theory)">{{ NAMES.theory }}</button>
           <button
             type="button"
             class="chrome-button"
@@ -207,8 +222,7 @@ function handleImport(text: string): void {
               <dt><span aria-hidden="true">{{ resource.symbol }}</span>{{ resource.name }}</dt>
               <dd class="resource-amount">{{ resource.amount }}</dd>
               <dd v-if="resource.id === 'energy'" class="resource-rate">+{{ resource.rate }} {{ NAMES.units.energy }}/秒</dd>
-              <dd v-else-if="snapshot.stage.id === '0D'" class="resource-rate">产能折算 {{ resource.rate }}/秒</dd>
-              <dd v-else-if="snapshot.stage.id !== 'complete'" class="resource-rate">凝聚上限 {{ resource.rate }}/秒</dd>
+              <dd v-else-if="snapshot.stage.id === '0C' || snapshot.stage.id === '0D'" class="resource-rate">剩余可凝聚 {{ snapshot.manual.stringsRemaining }} 个</dd>
             </div>
           </dl>
 
@@ -287,15 +301,9 @@ function handleImport(text: string): void {
           <p v-if="snapshot.stage.id === '0A'" class="manual-hint">
             {{ snapshot.manual.gravityRequired ? '先购买' + NAMES.forces.gravity : snapshot.manual.expansion.canBuy ? '已达到启动阈值' : NAMES.observations.vacuumFluctuation + '持续积累' + NAMES.resources.energy }}
           </p>
-          <p v-else-if="snapshot.stage.id === '0B'" class="manual-hint">
-            {{ NAMES.resources.stringModes }}每秒 −{{ snapshot.universe.stringLossRate }}%
+          <p v-else-if="snapshot.stage.id === '0C' || (snapshot.stage.id === '0D' && !showParticles)" class="manual-hint">
+            {{ snapshot.manual.stringsRemaining ? '单次凝聚，价格随累计数量上涨' : '已达累计凝聚上限' }}
           </p>
-          <label v-else-if="snapshot.stage.id === '0C'" class="condense-toggle">
-            <input type="checkbox" :checked="snapshot.manual.autoCondense" @change="store.setAutoCondense(($event.target as HTMLInputElement).checked)" />
-            自动凝聚
-            <small>持续消耗{{ NAMES.resources.energy }}，可能影响升级</small>
-          </label>
-          <p v-else-if="snapshot.stage.id === '0D' && !showParticles" class="manual-hint">解锁前可在这里凝聚{{ NAMES.resources.stringModes }}</p>
         </div>
         <div class="manual-buttons">
           <button v-if="snapshot.stage.id === '0A'" type="button" class="action-button" :disabled="!snapshot.manual.expansion.canBuy" @click="store.buy('expansion')">
@@ -303,10 +311,10 @@ function handleImport(text: string): void {
             <span class="action-name">触发{{ NAMES.upgrades.expansion }}</span>
             <span class="action-cost">{{ snapshot.manual.expansion.cost }} {{ NAMES.units.energy }}</span>
           </button>
-          <template v-else-if="snapshot.stage.id === '0B' || snapshot.stage.id === '0C' || (snapshot.stage.id === '0D' && !showParticles)">
-            <button id="condense-one" type="button" class="action-button secondary-action" :disabled="!snapshot.manual.canCondenseOne" @click="condense(1)">凝聚 1 个 <span class="action-cost">{{ snapshot.manual.singleCost }} {{ NAMES.units.energy }}</span></button>
-            <button type="button" class="action-button" :disabled="!snapshot.manual.canCondenseTen" @click="condense(10)">凝聚 10 个 <span class="action-cost">{{ snapshot.manual.batchCost }} {{ NAMES.units.energy }}</span></button>
-          </template>
+          <button v-else-if="snapshot.stage.id === '0C' || (snapshot.stage.id === '0D' && !showParticles)" id="condense-one"
+            type="button" class="action-button secondary-action" :disabled="!snapshot.manual.canCondenseOne" @click="condense">
+            凝聚 1 个 <span class="action-cost">{{ snapshot.manual.singleCost }} {{ NAMES.units.energy }}</span>
+          </button>
         </div>
       </section>
     </footer>
@@ -314,7 +322,8 @@ function handleImport(text: string): void {
     <aside v-if="offlineSummary || purchaseFeedback" class="game-notice scene-overlay" :inert="transition !== null" role="status">
       <div v-if="offlineSummary">
         <strong>离线收益 · {{ offlineSummary.duration }}</strong>
-        <p>{{ NAMES.resources.energy }} +{{ offlineSummary.energy }} {{ NAMES.units.energy }}<span v-if="offlineSummary.stringsLost"> · {{ NAMES.resources.stringModes }} −{{ offlineSummary.stringsLost }}</span></p>
+        <p>{{ NAMES.resources.energy }} +{{ offlineSummary.energy }} {{ NAMES.units.energy }}</p>
+        <p v-if="offlineSummary.gravityBonusApplied">{{ NAMES.forces.gravity }}离线加成已生效。</p>
         <p v-if="offlineSummary.particles">粒子库存合计 +{{ offlineSummary.particles }}</p>
         <p>{{ snapshot.stage.goal }}</p>
       </div>
@@ -342,6 +351,18 @@ function handleImport(text: string): void {
       />
     </GameDialog>
 
+    <GameDialog ref="theory" :title="NAMES.theory" label-id="theory-dialog-title">
+      <section v-for="force in snapshot.theory" :key="force.id" class="card">
+        <strong>{{ force.name }} · {{ force.unlocked ? '已点亮' : '未点亮' }}</strong>
+        <p>{{ force.passive }}</p>
+        <button v-if="force.action" type="button" class="chrome-button" :disabled="!force.action.canBuy"
+          @click="requestPurchase({ type: 'upgrade', id: force.action.id })">
+          购买{{ force.name }} · {{ force.action.cost }} {{ NAMES.units.energy }}
+        </button>
+        <small v-if="force.action?.shortfall">{{ force.action.shortfall }}</small>
+      </section>
+    </GameDialog>
+
     <GameDialog ref="settings" title="设置" label-id="settings-dialog-title">
       <section class="card settings-info" :style="{ backgroundImage: `linear-gradient(90deg, #0d0f17 25%, #0d0f17bd), url('${previousBackground}')` }">
         <h3>{{ snapshot.meta.title }}</h3>
@@ -353,8 +374,10 @@ function handleImport(text: string): void {
         </dl>
       </section>
       <section class="card advancement-setting">
-        <strong>大阶段推进方式</strong>
-        <small>第 0 阶段达标后自动推进。<template v-if="advancementMode === 'manual'">原存档的手动推进偏好已保留。</template></small>
+        <label for="display-decimals">数值小数位</label>
+        <select id="display-decimals" :value="decimals" @change="changeDecimals">
+          <option v-for="value in [2, 3, 4]" :key="value" :value="value">{{ value }} 位</option>
+        </select>
       </section>
       <section class="card advancement-setting">
         <label for="visual-quality">宇宙画质</label>
@@ -367,6 +390,7 @@ function handleImport(text: string): void {
         <small>自动档会在设备持续绘制缓慢时降低画质。</small>
       </section>
       <BgmPlayer />
+      <button type="button" class="chrome-button" @click="requestHardReset">硬重置</button>
     </GameDialog>
 
     <GameDialog v-if="snapshot.dev" ref="developer" title="开发者通道" label-id="dev-dialog-title">

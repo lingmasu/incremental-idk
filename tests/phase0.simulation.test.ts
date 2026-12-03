@@ -1,60 +1,106 @@
-import { expect, it } from 'vitest'
-import { GAME_CONFIG, PARTICLE_GROUPS } from '../src/config'
-import { GameEngine } from '../src/game/engine'
-import { getTotalParticles } from '../src/game/stages'
+import { describe, expect, it } from 'vitest'
+import { GAME_CONFIG } from '../src/config'
+import { createTestEngine } from './fixtures'
 
-it('以 ×1、100ms 帧长从新档游玩完整第 0 阶段，无资源注入', () => {
-  const engine = new GameEngine(GAME_CONFIG)
-  const timestamps = { '0A': 0, '0B': 0, '0C': 0, '0D': 0, complete: 0 }
-  const order = PARTICLE_GROUPS.flatMap(group => group.particles)
-  let ticks = 0
-  let nextParticle = 0
-  while (engine.state.phase !== 'complete' && ticks < 4800) {
-    const before = engine.state.phase
-    engine.tick(0.1)
-    switch (engine.state.phase) {
-      case '0A':
+/**
+ * 贪心策略模拟：买得起就买当前阶段唯一目标，不涉及正式玩法建议。
+ * 用于锁定第0阶段占位数值的整体节奏，防止价格或产量改动导致流程失衡。
+ */
+describe('第0阶段正常速度时长模拟', () => {
+  it('贪心策略下总耗时约 7～9 分钟', () => {
+    const engine = createTestEngine()
+    const p0 = GAME_CONFIG.phase0
+    const CAP = 900
+    let t = 0
+
+    // 0A：购买引力 → 触发膨胀
+    while (engine.state.phase === '0A' && t < CAP) {
+      if (!engine.state.gravityUnlocked) {
         engine.buyUpgrade('gravity')
-        engine.buyUpgrade('expansion')
-        break
-      case '0B': {
-        const quote = engine.getUpgradeQuote('spacetimeCurvature')!
-        // Condense whole units just before buying, so a frame of decay can't make the purchase unaffordable.
-        const units = quote.missingStrings.ceil().toNumber()
-        const condensationCost = engine.config.balance.stringModeCost
-        if (quote.available && engine.state.resources.energy.gte(quote.energy.add(quote.missingStrings.ceil().mul(condensationCost)))) {
-          for (let unit = 0; unit < units; unit += 1) expect(engine.condenseManually(1)).toBe(true)
-          expect(engine.buyUpgrade('spacetimeCurvature')).toBe(true)
-        }
-        engine.buyUpgrade('strongForce')
-        break
+      } else if (engine.state.energy.gte(p0.expansionCost)) {
+        engine.startExpansion()
+      } else {
+        engine.simulate(1)
+        t += 1
       }
-      case '0C':
-        engine.buyUpgrade('inflation')
-        break
-      case '0D':
-        if (before === '0C') expect(engine.state.resources.stringModes.eq(0)).toBe(true)
-        if (engine.state.resources.stringModes.lt(1)) engine.condenseManually(10)
-        if (engine.unlockParticle(order[nextParticle])) nextParticle += 1
-        break
+      if (engine.state.phase === '0A' && !engine.canBuyGravity() && !engine.state.gravityUnlocked) {
+        engine.simulate(1)
+        t += 1
+      }
     }
-    ticks += 1
-    if (before !== engine.state.phase) timestamps[engine.state.phase] = ticks / 10
-  }
-  const durations = {
-    '0A': timestamps['0B'],
-    '0B': timestamps['0C'] - timestamps['0B'],
-    '0C': timestamps['0D'] - timestamps['0C'],
-    '0D': timestamps.complete - timestamps['0D'],
-    total: timestamps.complete,
-  }
-  console.log('Phase 0 simulation (seconds, 1×):', JSON.stringify(durations, (_, value) =>
-    typeof value === 'number' ? Math.round(value * 10) / 10 : value))
-  expect(engine.getSpeedMultiplier()).toBe(1)
-  expect(engine.state.phase).toBe('complete')
-  expect(nextParticle).toBe(18)
-  expect(getTotalParticles(engine.state).gt(18_000)).toBe(true)
-  expect(engine.state.upgradeLevels.inflation).toBe(3)
-  expect(durations.total).toBeGreaterThanOrEqual(360)
-  expect(durations.total).toBeLessThanOrEqual(480)
+    const t0B = t
+    expect(engine.state.phase).toBe('0B')
+
+    // 0B：时空曲率 → 强核力
+    while (engine.state.phase === '0B' && t < CAP) {
+      if (engine.canBuyCurvature()) {
+        engine.buyUpgrade('curvature')
+      } else if (engine.canBuyStrongForce()) {
+        engine.buyUpgrade('strongForce')
+      } else {
+        engine.simulate(1)
+        t += 1
+      }
+    }
+    const t0C = t
+    expect(engine.state.phase).toBe('0C')
+
+    // 0C：空间暴胀 → 再加热
+    while (engine.state.phase === '0C' && t < CAP) {
+      if (engine.canBuyInflation()) {
+        engine.buyUpgrade('inflation')
+      } else {
+        engine.simulate(1)
+        t += 1
+      }
+    }
+    const t0D = t
+    expect(engine.state.phase).toBe('0D')
+
+    // 0D：凝聚弦模 → 逐个解锁当前组粒子
+    while (engine.state.phase === '0D' && t < CAP) {
+      if (engine.canCondenseStringMode()) {
+        engine.condenseStringMode()
+      } else {
+        let unlocked = false
+        const group = engine.getCurrentGroup()
+        if (group) {
+          for (const particleId of group.particleIds) {
+            if (engine.canUnlockParticle(particleId)) {
+              engine.unlockParticle(particleId)
+              unlocked = true
+            }
+          }
+        }
+        if (!unlocked) {
+          engine.simulate(1)
+          t += 1
+        }
+      }
+    }
+    const tEnd = t
+
+    expect(engine.state.phase).toBe('complete')
+
+    const durations = {
+      '0A': t0B,
+      '0B': t0C - t0B,
+      '0C': t0D - t0C,
+      '0D': tEnd - t0D,
+      total: tEnd,
+    }
+
+    console.log('[phase0 simulation]', durations)
+
+    expect(durations['0A']).toBeGreaterThan(40)
+    expect(durations['0A']).toBeLessThan(75)
+    expect(durations['0B']).toBeGreaterThan(95)
+    expect(durations['0B']).toBeLessThan(165)
+    expect(durations['0C']).toBeGreaterThan(95)
+    expect(durations['0C']).toBeLessThan(145)
+    expect(durations['0D']).toBeGreaterThan(95)
+    expect(durations['0D']).toBeLessThan(220)
+    expect(durations.total).toBeGreaterThanOrEqual(420)
+    expect(durations.total).toBeLessThanOrEqual(540)
+  })
 })

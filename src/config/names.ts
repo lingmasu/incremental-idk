@@ -9,7 +9,7 @@ const resources = {
 const units = { energy: 'Eₚ', stringModes: 'S', planckTime: 'tₚ' }
 
 // 基本相互作用。已有简写在原名下保留，改名后使用同一个新名称。
-const forces = { gravity: '引力', strongForce: '"这么强力"', weakForce: '"这么弱力"' }
+const forces = { gravity: '引力', strongForce: '"这么强力"', weakForce: '"这么弱力"', electromagnetic: '电磁力' }
 
 // 升级。和相互作用或阶段共用名称时直接引用。
 const upgrades = {
@@ -36,12 +36,12 @@ const particles = {
   up: { name: '上夸克', symbol: 'u' },
   down: { name: '下夸克', symbol: 'd' },
   charm: { name: '粲夸克', symbol: 'c' },
-  strange: { name: '奇异夸克', symbol: 's' },
+  strange: { name: '奇夸克', symbol: 's' },
   top: { name: '顶夸克', symbol: 't' },
   bottom: { name: '底夸克', symbol: 'b' },
   electron: { name: '电子', symbol: 'e⁻' },
   electronNeutrino: { name: '电子中微子', symbol: 'νₑ' },
-  muon: { name: '缪子', symbol: 'μ' },
+  muon: { name: 'μ子', symbol: 'μ' },
   muonNeutrino: { name: 'μ中微子', symbol: 'νμ' },
   tau: { name: 'τ子', symbol: 'τ' },
   tauNeutrino: { name: 'τ中微子', symbol: 'ντ' },
@@ -64,6 +64,7 @@ const particleGroups = {
 const game = 'Incremental UNI'
 const majorStage = '第 0 阶段'
 const catalog = '基本粒子'
+const theory = '理论'
 const generations = ['第一代', '第二代', '第三代']
 const particleMatrix = {
   standardModel: '标准模型',
@@ -80,7 +81,7 @@ const particleMatrix = {
 const settlement = majorStage + '结算'
 
 export const NAMES = {
-  game, majorStage, nextStage, settlement, catalog, resources, units, forces, upgrades, stages, observations, particles, particleGroups, particleMatrix,
+  game, majorStage, nextStage, settlement, catalog, theory, resources, units, forces, upgrades, stages, observations, particles, particleGroups, particleMatrix,
   strongForceShort: forces.strongForce === '强核力' ? '强力' : forces.strongForce,
   curvatureShort: upgrades.spacetimeCurvature === '时空曲率' ? '曲率' : upgrades.spacetimeCurvature,
   higgsShort: particles.higgs.name === '希格斯粒子' ? '希格斯' : particles.higgs.name,

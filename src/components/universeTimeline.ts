@@ -23,7 +23,7 @@ export const stageTransitions: Record<Exclude<Phase, '0A'>, StageTransition> = {
   },
   '0C': {
     from: 'expansion', to: 'inflation', durationMs: 4000, label: '0B → 0C',
-    title: NAMES.transitions.inflation, narration: `${NAMES.resources.stringModes}稳定，空间向更深处伸展。`,
+    title: NAMES.transitions.inflation, narration: `可凝聚${NAMES.resources.stringModes}，空间向更深处伸展。`,
   },
   '0D': {
     from: 'inflation', to: 'reheat', durationMs: 4700, label: '0C → 0D',

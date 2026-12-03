@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { getCurrentParticleGroup } from '../src/game/stages'
-import { GameEngine } from '../src/game/engine'
+import { GAME_CONFIG } from '../src/config'
+import { D } from '../src/utils/bigNumber'
 import {
   DEFAULT_SAVE_KEY,
-  SAVE_MIGRATIONS,
   SAVE_SCHEMA_VERSION,
   createMemoryStorage,
   deserializeSave,
@@ -14,10 +13,9 @@ import {
   type SaveStorage,
 } from '../src/game/save'
 import { AUTO_SAVE_INTERVAL_MS, SETTINGS_KEY, SaveController } from '../src/game/saveController'
-import { D, Decimal } from '../src/utils/bigNumber'
-import { fillParticleBatches, makeTestConfig } from './fixtures'
+import { createTestEngine } from './fixtures'
 
-const config = makeTestConfig()
+const T0 = 1_700_000_000_000
 
 function createHarness(options: {
   storage?: SaveStorage
@@ -26,621 +24,360 @@ function createHarness(options: {
   autoSaveIntervalMs?: number
 } = {}) {
   const storage = options.storage ?? createMemoryStorage()
-  const engine = new GameEngine(config)
-  let current = 1_700_000_000_000
+  const engine = createTestEngine()
+  let now = T0
   const controller = new SaveController({
-    config,
+    config: GAME_CONFIG,
     engine,
     storage,
     saveKey: options.saveKey,
     settingsKey: options.settingsKey,
     autoSaveIntervalMs: options.autoSaveIntervalMs,
-    now: () => current,
+    now: () => now,
   })
   return {
     storage,
     engine,
     controller,
+    setNow: (value: number) => {
+      now = value
+    },
     advance: (ms: number) => {
-      current += ms
+      now += ms
     },
   }
 }
 
-/** 每次写入都抛错的存储，用于模拟配额不足/隐私模式写入失败 */
-function createFailingStorage(): SaveStorage & { data: Record<string, string> } {
-  const base = createMemoryStorage()
-  return {
-    get data() {
-      return base.data
-    },
-    getItem: (key) => base.getItem(key),
-    setItem: () => {
-      throw new Error('QuotaExceededError')
-    },
-    removeItem: (key) => base.removeItem(key),
-  }
-}
+describe('存档序列化与校验', () => {
+  it('序列化后可以完整还原阶段、粒子、设置与统计', () => {
+    const engine = createTestEngine()
+    engine.setPhase('0D')
+    engine.state.energy = D('12345678901234567890')
+    engine.state.stringModes = 4
+    engine.state.unlockedParticles.darkMatter = true
+    engine.state.particles.darkMatter = D(1234)
+    engine.state.settings.decimals = 4
+    engine.state.settings.autoSave = false
+    engine.state.stats.playTimeSeconds = 42
+    engine.state.stats.firstCompletedGroup = 'G1'
 
-function makeSampleState() {
-  const engine = new GameEngine(config)
-  engine.state.resources['energy'] = D('1e1e6')
-  engine.state.resources['stringModes'] = D('123.456789')
-  engine.setDevPhase('0C')
-  engine.state.upgradeLevels.inflation = 2
-  engine.state.reheatProgress = D('0.125')
-  engine.state.stats.playTimeSeconds = 987.5
-  return engine.state
-}
-
-describe('重置存档', () => {
-  it.each([true, false])('清空当前槽并从 0A 开始，保留设置（自动保存 %s）', autoSave => {
-    const saveKey = DEFAULT_SAVE_KEY + '.dev'
-    const settingsKey = SETTINGS_KEY + '.dev'
-    const run = createHarness({ saveKey, settingsKey })
-    run.controller.setAutoSave(autoSave)
-    run.controller.setAdvancementMode('manual')
-    run.engine.loadState(makeSampleState())
-    run.engine.setSpeedMultiplier(25)
-    expect(run.controller.saveNow().ok).toBe(true)
-    run.storage.setItem(DEFAULT_SAVE_KEY, '正式存档')
-    const settings = run.storage.getItem(settingsKey)
-    run.advance(AUTO_SAVE_INTERVAL_MS)
-
-    expect(run.controller.resetSave()).toEqual({ ok: true })
-    expect(run.engine.state).toEqual(new GameEngine(config).state)
-    expect(run.engine.getSpeedMultiplier()).toBe(1)
-    expect(run.controller.lastSavedAt).toBeNull()
-    expect(run.storage.getItem(saveKey)).toBeNull()
-    expect(run.storage.getItem(DEFAULT_SAVE_KEY)).toBe('正式存档')
-    expect(run.storage.getItem(settingsKey)).toBe(settings)
-    expect(run.controller.tickAutoSave()).toBe(false)
-    const reopened = createHarness({ storage: run.storage, saveKey, settingsKey })
-    expect(reopened.controller.restore()).toEqual({ status: 'empty' })
-    expect(reopened.controller.autoSaveEnabled).toBe(autoSave)
-    expect(reopened.controller.advancementMode).toBe('manual')
-    run.advance(AUTO_SAVE_INTERVAL_MS)
-    expect(run.controller.tickAutoSave()).toBe(autoSave)
-  })
-
-  it('允许玩家重置损坏的存档并恢复自动保存', () => {
-    const run = createHarness()
-    run.storage.setItem(DEFAULT_SAVE_KEY, '损坏的存档')
-    expect(run.controller.restore().status).toBe('failed')
-    expect(run.controller.resetSave().ok).toBe(true)
-    expect(run.controller.saveBlocked).toBe(false)
-    run.advance(AUTO_SAVE_INTERVAL_MS)
-    expect(run.controller.tickAutoSave()).toBe(true)
-  })
-
-  it('删除失败时保留内存进度和原存档', () => {
-    const storage = createMemoryStorage()
-    const run = createHarness({
-      storage: {
-        ...storage,
-        removeItem() { throw new Error('Cannot remove key') },
-      },
-    })
-    const progress = makeSampleState()
-    run.engine.loadState(progress)
-    expect(run.controller.saveNow().ok).toBe(true)
-    const original = storage.getItem(DEFAULT_SAVE_KEY)
-    const lastSavedAt = run.controller.lastSavedAt
-
-    expect(run.controller.resetSave().ok).toBe(false)
-    expect(run.engine.state).toBe(progress)
-    expect(storage.getItem(DEFAULT_SAVE_KEY)).toBe(original)
-    expect(run.controller.lastSavedAt).toBe(lastSavedAt)
-  })
-})
-
-describe('存档序列化', () => {
-  it('大数往返一致，保留真实进度而省略派生状态', () => {
-    const state = makeSampleState()
-    const saved = serializeGameState(state, 111)
+    const saved = serializeGameState(engine.state, T0)
     expect(saved.version).toBe(SAVE_SCHEMA_VERSION)
-    expect(typeof saved.resources['energy']).toBe('string')
+    expect(saved.energy).toBe(D('12345678901234567890').toString())
 
-    const result = deserializeSave(JSON.parse(JSON.stringify(saved)), config)
+    const result = deserializeSave(saved, GAME_CONFIG)
     expect(result.ok).toBe(true)
     if (!result.ok) return
-
-    expect(result.savedAt).toBe(111)
-    expect(result.state.resources['energy'].eq(state.resources['energy'])).toBe(true)
-    expect(result.state.resources['stringModes'].eq(state.resources['stringModes'])).toBe(true)
-    expect(result.state.phase).toBe('0C')
-    expect(result.state.reheatProgress.eq('0.125')).toBe(true)
-    expect(result.state.upgradeLevels).toEqual({ gravity: 1, spacetimeCurvature: 8, inflation: 2 })
-    expect(result.state.stats.playTimeSeconds).toBe(987.5)
-    expect(saved).not.toHaveProperty('universeTimePlanck')
-    expect(saved).not.toHaveProperty('cosmicScale')
-    expect(saved).not.toHaveProperty('expansionTriggered')
+    expect(result.savedAt).toBe(T0)
+    expect(result.state.phase).toBe('0D')
+    expect(result.state.energy.eq('12345678901234567890')).toBe(true)
+    expect(result.state.stringModes).toBe(4)
+    expect(result.state.unlockedParticles.darkMatter).toBe(true)
+    expect(result.state.particles.darkMatter.eq(1234)).toBe(true)
+    expect(result.state.settings).toEqual({ autoSave: false, decimals: 4 })
+    expect(result.state.stats.playTimeSeconds).toBe(42)
+    expect(result.state.stats.firstCompletedGroup).toBe('G1')
   })
 
-  it.each(['0', '0.0004', '123.456789', '1e308', '1e400', '1e1e6', '1e1e9'])(
-    '数量 %s 精确恢复',
-    (amount) => {
-      const engine = new GameEngine(config)
-      engine.state.resources['stringModes'] = D(amount)
-      const saved = serializeGameState(engine.state, 1)
-      const result = deserializeSave(saved, config)
-      expect(result.ok).toBe(true)
-      if (!result.ok) return
-      expect(result.state.resources['stringModes'].eq(D(amount))).toBe(true)
-    },
-  )
+  it('JSON 解析能区分空文本、损坏 JSON 与非法内容', () => {
+    expect(parseSaveJson('', GAME_CONFIG).ok).toBe(false)
+    const broken = parseSaveJson('{not json', GAME_CONFIG)
+    expect(broken.ok).toBe(false)
+    if (!broken.ok) expect(broken.code).toBe('malformed')
 
-  it.each<[number, number, string]>([
-    [2, 400, 'ee400'],
-    [3, 400, 'eee400'],
-    [4, 400, 'eeee400'],
-    [5, 400, 'eeeee400'],
-    [6, 400, '(e^6)400'],
-    [2, -400, 'ee-400'],
-    [6, -400, '(e^6)-400'],
-  ])('层级值 layer=%i mag=%i 往返精确恢复（%s）', (layer, mag, text) => {
-    const engine = new GameEngine(config)
-    const value = Decimal.fromComponents(1, layer, mag)
-    engine.state.resources['stringModes'] = value
-    const saved = serializeGameState(engine.state, 1)
-
-    expect(saved.resources['stringModes']).toBe(text)
-    const parsed = JSON.parse(JSON.stringify(saved))
-    const result = deserializeSave(parsed, config)
-    expect(result.ok).toBe(true)
-    if (!result.ok) return
-    expect(result.state.resources['stringModes'].eq(value)).toBe(true)
+    const invalid = parseSaveJson(JSON.stringify({ version: 3, energy: '-1' }), GAME_CONFIG)
+    expect(invalid.ok).toBe(false)
+    if (!invalid.ok) expect(invalid.code).toBe('invalid')
   })
 
-  it('空值与非法 JSON 返回 malformed', () => {
-    expect(parseSaveJson('', config).ok).toBe(false)
-    expect(parseSaveJson('{broken', config)).toMatchObject({ ok: false, code: 'malformed' })
+  it('拒绝高于当前版本的存档', () => {
+    const result = migrateSaveData({ version: SAVE_SCHEMA_VERSION + 1 })
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.code).toBe('version-incompatible')
+  })
+
+  it('v2 旧存档迁移为 0C 新结构', () => {
+    const migrated = migrateSaveData({
+      version: 2,
+      savedAt: T0,
+      stageId: 2,
+      resources: { energy: '12345', stringModes: '4' },
+      upgradeLevels: { gravity: 1, spacetimeCurvature: 10 },
+      stats: { playTimeSeconds: 99, manualExcitations: 3 },
+    })
+    expect(migrated.ok).toBe(true)
+    if (!migrated.ok) return
+    expect(migrated.version).toBe(4)
+    expect(migrated.data.phase).toBe('0C')
+    expect(migrated.data.compressionLevel).toBe(8)
+    expect(migrated.data.stringModes).toBe(4)
+    expect(migrated.data.universeTime).toBe('1e-36')
+
+    const loaded = deserializeSave(migrated.data, GAME_CONFIG)
+    expect(loaded.ok).toBe(true)
+    if (!loaded.ok) return
+    expect(loaded.state.phase).toBe('0C')
+    expect(loaded.state.energy.eq(12345)).toBe(true)
+    expect(loaded.state.gravityUnlocked).toBe(true)
+    expect(loaded.state.settings).toEqual({ autoSave: true, decimals: 2 })
+  })
+
+  it('v1 旧存档把 particles 资源迁移为弦模', () => {
+    const migrated = migrateSaveData({
+      version: 1,
+      savedAt: T0,
+      stageId: 1,
+      resources: { energy: '10', particles: '7' },
+    })
+    expect(migrated.ok).toBe(true)
+    if (!migrated.ok) return
+    expect(migrated.version).toBe(4)
+    const loaded = deserializeSave(migrated.data, GAME_CONFIG)
+    expect(loaded.ok).toBe(true)
+    if (!loaded.ok) return
+    expect(loaded.state.stringModes).toBe(7)
+  })
+
+  it('载入修正：保留库存、截断等级、补结算完成', () => {
+    const base = serializeGameState(createTestEngine().state, T0)
+    const raw = {
+      ...base,
+      phase: '0D',
+      energy: '0',
+      compressionLevel: 2,
+      reheatProgress: '0.4',
+      stringModes: 18,
+      particles: { darkMatter: '500' },
+      unlockedParticles: { darkMatter: true },
+      settings: { autoSave: true, decimals: 9 },
+    }
+
+    const loaded = deserializeSave(raw, GAME_CONFIG)
+    expect(loaded.ok).toBe(true)
+    if (!loaded.ok) return
+    expect(loaded.state.compressionLevel).toBe(8)
+    expect(loaded.state.reheatProgress.eq(1)).toBe(true)
+    expect(loaded.state.particles.darkMatter.eq(500)).toBe(true)
+    expect(loaded.state.settings.decimals).toBe(2)
+    expect(loaded.state.stringModes).toBe(17)
+  })
+
+  it('载入时 0D 已满足全部条件则补结算为 complete', () => {
+    const engine = createTestEngine()
+    engine.setPhase('0D')
+    for (const particle of GAME_CONFIG.particles) {
+      engine.state.unlockedParticles[particle.id] = true
+      engine.state.particles[particle.id] = D(1000)
+    }
+    const raw = serializeGameState(engine.state, T0)
+    const loaded = deserializeSave(raw, GAME_CONFIG)
+    expect(loaded.ok).toBe(true)
+    if (!loaded.ok) return
+    expect(loaded.state.phase).toBe('complete')
+    expect(loaded.state.energy.eq(0)).toBe(true)
   })
 })
 
-describe('自动保存', () => {
-  it('满 10 秒才写入一次', () => {
+describe('存档协调器', () => {
+  it('手动保存与恢复', () => {
     const harness = createHarness()
-    harness.advance(AUTO_SAVE_INTERVAL_MS - 1)
-    expect(harness.controller.tickAutoSave()).toBe(false)
-    expect(harness.storage.getItem(DEFAULT_SAVE_KEY)).toBeNull()
+    harness.engine.injectResource('energy', 1234)
+    const saved = harness.controller.saveNow()
+    expect(saved.ok).toBe(true)
 
-    harness.advance(1)
-    expect(harness.controller.tickAutoSave()).toBe(true)
-    const raw = harness.storage.getItem(DEFAULT_SAVE_KEY)
-    expect(raw).not.toBeNull()
-    expect(JSON.parse(raw as string).savedAt).toBe(1_700_000_000_000 + AUTO_SAVE_INTERVAL_MS)
-
-    harness.advance(AUTO_SAVE_INTERVAL_MS - 1)
-    expect(harness.controller.tickAutoSave()).toBe(false)
+    const other = createTestEngine()
+    const otherController = new SaveController({
+      config: GAME_CONFIG,
+      engine: other,
+      storage: harness.storage,
+      now: () => T0,
+    })
+    const restored = otherController.restore()
+    expect(restored.status).toBe('restored')
+    expect(other.state.energy.eq(1234)).toBe(true)
   })
 
-  it('关闭后不再自动写入，且开关在重新实例化后保留', () => {
-    const harness = createHarness()
-    harness.engine.state.resources['energy'] = D(50)
-    harness.controller.saveNow()
-    const savedBefore = harness.storage.getItem(DEFAULT_SAVE_KEY)
+  it('自动保存受开关与间隔控制', () => {
+    const harness = createHarness({ autoSaveIntervalMs: AUTO_SAVE_INTERVAL_MS })
+    expect(harness.controller.tickAutoSave()).toBe(false)
+
+    harness.advance(AUTO_SAVE_INTERVAL_MS)
+    expect(harness.controller.tickAutoSave()).toBe(true)
+    expect(harness.storage.getItem(DEFAULT_SAVE_KEY)).not.toBeNull()
 
     harness.controller.setAutoSave(false)
-    expect(JSON.parse(harness.storage.getItem(SETTINGS_KEY) as string)).toEqual({ autoSave: false, advancementMode: 'auto' })
-
-    harness.advance(AUTO_SAVE_INTERVAL_MS * 6)
+    harness.advance(AUTO_SAVE_INTERVAL_MS * 2)
     expect(harness.controller.tickAutoSave()).toBe(false)
-    expect(harness.storage.getItem(DEFAULT_SAVE_KEY)).toBe(savedBefore)
-
-    const restored = new SaveController({
-      config,
-      engine: new GameEngine(config),
-      storage: harness.storage,
-    })
-    expect(restored.autoSaveEnabled).toBe(false)
   })
 
-  it('写入失败时自动保存给出可消费的错误提示', () => {
-    const harness = createHarness({ storage: createFailingStorage() })
-    harness.advance(AUTO_SAVE_INTERVAL_MS)
-
-    expect(harness.controller.tickAutoSave()).toBe(false)
-    expect(harness.controller.consumeAutoSaveError()).toContain('自动保存失败')
-    // 提示只消费一次，避免界面每帧重复显示
-    expect(harness.controller.consumeAutoSaveError()).toBeNull()
-
-    expect(harness.controller.saveNow()).toMatchObject({ ok: false })
-  })
-})
-
-describe('手动保存与恢复', () => {
-  it('保存后在新实例中恢复进度与时间戳', () => {
-    const origin = createHarness()
-    origin.engine.state.resources['energy'] = D('7.5')
-    origin.engine.state.upgradeLevels['gravity'] = 1
-    const outcome = origin.controller.saveNow()
-    expect(outcome.ok).toBe(true)
-
-    const restored = createHarness({ storage: origin.storage })
-    const restore = restored.controller.restore()
-    expect(restore.status).toBe('restored')
-    if (restore.status !== 'restored') return
-    expect(restore.savedAt).toBe(outcome.ok ? outcome.savedAt : -1)
-    expect(restored.engine.state.resources['energy'].eq('7.5')).toBe(true)
-    expect(restored.engine.state.upgradeLevels['gravity']).toBe(1)
-    expect(restored.controller.lastSavedAt).toBe(restore.savedAt)
-  })
-
-  it('无存档时返回 empty 且不改动初始状态', () => {
+  it('小数位数写入设置并随存档保存', () => {
     const harness = createHarness()
-    expect(harness.controller.restore()).toEqual({ status: 'empty' })
-    expect(harness.engine.state.resources['energy'].eq(0)).toBe(true)
-  })
-})
+    harness.controller.setDecimals(4)
+    expect(harness.engine.state.settings.decimals).toBe(4)
+    const raw = harness.storage.getItem(SETTINGS_KEY)
+    expect(raw).toContain('"decimals":4')
 
-describe('导入与导出', () => {
-  it('导出只读，不覆盖本地存档', () => {
-    const harness = createHarness()
-    harness.engine.state.resources['energy'] = D('321')
     harness.controller.saveNow()
-    const before = harness.storage.getItem(DEFAULT_SAVE_KEY)
-
-    const exported = harness.controller.exportJson()
-    expect(JSON.parse(exported).resources.energy).toBe('321')
-    expect(harness.storage.getItem(DEFAULT_SAVE_KEY)).toBe(before)
+    const loaded = deserializeSave(
+      JSON.parse(harness.storage.getItem(DEFAULT_SAVE_KEY) ?? '{}'),
+      GAME_CONFIG,
+    )
+    expect(loaded.ok).toBe(true)
+    if (loaded.ok) expect(loaded.state.settings.decimals).toBe(4)
   })
 
-  it('自动保存开启时导入立即持久化', () => {
-    const source = createHarness()
-    source.engine.state.resources['energy'] = D('321')
-    const exported = source.controller.exportJson()
-
-    const target = createHarness()
-    expect(target.controller.autoSaveEnabled).toBe(true)
-    const outcome = target.controller.importFromText(exported)
-    expect(outcome.ok).toBe(true)
-    if (!outcome.ok) return
-    expect(outcome.persisted).toBe(true)
-    expect(target.engine.state.resources['energy'].eq('321')).toBe(true)
-    expect(target.storage.getItem(DEFAULT_SAVE_KEY)).not.toBeNull()
-  })
-
-  it('自动保存关闭时导入不写入，需手动保存', () => {
-    const source = createHarness()
-    source.engine.state.resources['energy'] = D('321')
-    const exported = source.controller.exportJson()
-
-    const target = createHarness()
-    target.controller.setAutoSave(false)
-    const outcome = target.controller.importFromText(exported)
-    expect(outcome.ok).toBe(true)
-    if (!outcome.ok) return
-    expect(outcome.persisted).toBe(false)
-    expect(target.engine.state.resources['energy'].eq('321')).toBe(true)
-    expect(target.storage.getItem(DEFAULT_SAVE_KEY)).toBeNull()
-    expect(target.controller.lastSavedAt).toBeNull()
-
-    expect(target.controller.saveNow().ok).toBe(true)
-    expect(target.storage.getItem(DEFAULT_SAVE_KEY)).not.toBeNull()
-  })
-
-  it('导入失败不破坏当前状态与本地存档', () => {
+  it('硬重置回到 0A 并恢复默认设置', () => {
     const harness = createHarness()
-    harness.engine.state.resources['energy'] = D('55')
-    harness.controller.saveNow()
-    const before = harness.storage.getItem(DEFAULT_SAVE_KEY)
+    harness.engine.setPhase('0D')
+    harness.engine.state.energy = D('1e12')
+    harness.engine.state.stringModes = 5
+    harness.controller.setDecimals(4)
+    harness.controller.setAutoSave(false)
 
-    const outcome = harness.controller.importFromText('{"version":1,"savedAt":1,"stageId":0,"resources":{"energy":"-1"}}')
-    expect(outcome).toMatchObject({ ok: false, code: 'invalid' })
-    expect(harness.engine.state.resources['energy'].eq(55)).toBe(true)
-    expect(harness.storage.getItem(DEFAULT_SAVE_KEY)).toBe(before)
-  })
-})
-
-describe('损坏与非法存档', () => {
-  it('损坏存档不破坏当前状态且保留原始内容', () => {
-    const storage = createMemoryStorage({ [DEFAULT_SAVE_KEY]: '{not json' })
-    const harness = createHarness({ storage })
-    const outcome = harness.controller.restore()
-    expect(outcome).toMatchObject({ status: 'failed', code: 'malformed' })
-    expect(harness.engine.state.resources['energy'].eq(0)).toBe(true)
-    expect(storage.getItem(DEFAULT_SAVE_KEY)).toBe('{not json')
+    const outcome = harness.controller.hardReset()
+    expect(outcome.ok).toBe(true)
+    expect(harness.engine.state.phase).toBe('0A')
+    expect(harness.engine.state.energy.eq(0)).toBe(true)
+    expect(harness.engine.state.stringModes).toBe(0)
+    expect(harness.engine.state.settings).toEqual({ autoSave: true, decimals: 2 })
+    expect(harness.controller.autoSaveEnabled).toBe(true)
+    expect(harness.controller.decimals).toBe(2)
   })
 
-  it('恢复失败后阻止自动保存覆盖，确认覆盖后才写入', () => {
-    const storage = createMemoryStorage({ [DEFAULT_SAVE_KEY]: '{not json' })
-    const harness = createHarness({ storage })
+  it('导入先校验再替换，关闭自动保存时不写入', () => {
+    const harness = createHarness()
+    harness.controller.setAutoSave(false)
+    harness.engine.injectResource('energy', 42)
+    const json = harness.controller.exportJson()
 
-    expect(harness.controller.restore()).toMatchObject({ status: 'failed', code: 'malformed' })
-    expect(harness.controller.saveBlocked).toBe(true)
-
-    harness.advance(AUTO_SAVE_INTERVAL_MS * 3)
-    expect(harness.controller.tickAutoSave()).toBe(false)
-    expect(harness.controller.saveNow()).toMatchObject({ ok: false })
-    expect(storage.getItem(DEFAULT_SAVE_KEY)).toBe('{not json')
-
-    // 更长时间后仍不得覆盖原始存档
-    harness.advance(AUTO_SAVE_INTERVAL_MS * 30)
-    expect(harness.controller.tickAutoSave()).toBe(false)
-    expect(storage.getItem(DEFAULT_SAVE_KEY)).toBe('{not json')
-
-    const confirmed = harness.controller.confirmOverwriteSave()
-    expect(confirmed.ok).toBe(true)
-    expect(harness.controller.saveBlocked).toBe(false)
-    const written = JSON.parse(storage.getItem(DEFAULT_SAVE_KEY) as string)
-    expect(written.version).toBe(SAVE_SCHEMA_VERSION)
+    harness.engine.injectResource('energy', 999)
+    const outcome = harness.controller.importFromText(json)
+    expect(outcome.ok).toBe(true)
+    expect(harness.engine.state.energy.eq(42)).toBe(true)
+    if (outcome.ok) expect(outcome.persisted).toBe(false)
+    expect(harness.controller.lastSavedAt).toBeNull()
   })
 
-  it('版本不兼容的存档恢复失败后同样阻止覆盖', () => {
-    const save = JSON.parse(serializeSaveJson(new GameEngine(config).state, 1))
-    save.version = SAVE_SCHEMA_VERSION + 1
-    const raw = JSON.stringify(save)
-    const storage = createMemoryStorage({ [DEFAULT_SAVE_KEY]: raw })
-    const harness = createHarness({ storage })
-
-    expect(harness.controller.restore()).toMatchObject({
-      status: 'failed',
-      code: 'version-incompatible',
-    })
-    harness.advance(AUTO_SAVE_INTERVAL_MS * 5)
-    expect(harness.controller.tickAutoSave()).toBe(false)
-    expect(storage.getItem(DEFAULT_SAVE_KEY)).toBe(raw)
-  })
-
-  it('导入有效存档可解除保存暂停并写入本地', () => {
+  it('恢复失败时暂停保存，确认覆盖后恢复', () => {
     const storage = createMemoryStorage({ [DEFAULT_SAVE_KEY]: '{broken' })
     const harness = createHarness({ storage })
-    harness.controller.restore()
+    const restored = harness.controller.restore()
+    expect(restored.status).toBe('failed')
     expect(harness.controller.saveBlocked).toBe(true)
+    expect(harness.controller.saveNow().ok).toBe(false)
 
-    const source = createHarness()
-    source.engine.state.resources['energy'] = D('42')
-    const text = source.controller.exportJson()
-
-    expect(harness.controller.importFromText(text)).toMatchObject({ ok: true, persisted: true })
+    const overwritten = harness.controller.confirmOverwriteSave()
+    expect(overwritten.ok).toBe(true)
     expect(harness.controller.saveBlocked).toBe(false)
-    expect(JSON.parse(storage.getItem(DEFAULT_SAVE_KEY) as string).resources.energy).toBe('42')
   })
 
-  it.each<[string, (save: Record<string, unknown>) => void]>([
-    ['资源为负', (save) => { (save.resources as Record<string, unknown>).energy = '-1' }],
-    ['资源非数值', (save) => { (save.resources as Record<string, unknown>).energy = 'abc' }],
-    ['资源数值带非法后缀', (save) => { (save.resources as Record<string, unknown>).energy = '12px' }],
-    ['资源层级格式非法', (save) => { (save.resources as Record<string, unknown>).energy = 'ee--400' }],
-    ['资源非字符串', (save) => { (save.resources as Record<string, unknown>).energy = 5 }],
-    ['未知资源', (save) => { (save.resources as Record<string, unknown>).plasma = '1' }],
-    ['未知升级', (save) => { (save.upgradeLevels as Record<string, unknown>).hack = 1 }],
-    ['等级非整数', (save) => { (save.upgradeLevels as Record<string, unknown>).spacetimeCurvature = 1.5 }],
-    ['阶段不存在', (save) => { save.phase = 'missing' }],
-    ['粒子为负', (save) => { (save.particles as Record<string, unknown>).photon = '-1' }],
-    ['伪造完成态', (save) => { save.phase = 'complete' }],
-    ['时间戳为负', (save) => { save.savedAt = -5 }],
-    ['统计为负', (save) => { (save.stats as Record<string, unknown>).playTimeSeconds = -1 }],
-    ['版本缺失', (save) => { delete save.version }],
-    ['资源缺失', (save) => { delete save.resources }],
-  ])('非法数据被拒绝：%s', (_label, mutate) => {
-    const save = JSON.parse(serializeSaveJson(new GameEngine(config).state, 1))
-    mutate(save)
-    const result = deserializeSave(save, config)
-    expect(result).toMatchObject({ ok: false, code: 'invalid' })
-  })
-})
-
-describe('存档版本兼容', () => {
-  it('高于当前版本的存档被拒绝', () => {
-    const save = JSON.parse(serializeSaveJson(new GameEngine(config).state, 1))
-    save.version = SAVE_SCHEMA_VERSION + 1
-    const result = deserializeSave(save, config)
-    expect(result).toMatchObject({ ok: false, code: 'version-incompatible' })
-  })
-
-  it.each([
-    { version: 1, stageId: 0, resources: { energy: '42', particles: '0' } },
-    { version: 2, stageId: 1, resources: { energy: '42', stringModes: '3.5' }, upgradeLevels: { gravity: 1 } },
-  ])('保守迁移兼容的 v$version，不按旧时间戳补发新规则收益', old => {
-    const saved = JSON.stringify({ ...old, savedAt: 1 })
-    const storage = createMemoryStorage({ [DEFAULT_SAVE_KEY]: saved })
+  it('设置文件损坏时回落到默认设置', () => {
+    const storage = createMemoryStorage({ [SETTINGS_KEY]: '{broken' })
     const harness = createHarness({ storage })
-    expect(harness.controller.restore()).toMatchObject({ status: 'restored', offline: null, notice: expect.stringContaining('迁移') })
-    expect(harness.engine.state.phase).toBe(old.stageId === 0 ? '0A' : '0B')
-    expect(harness.engine.state.resources.energy.eq(42)).toBe(true)
-    expect(harness.engine.state.resources.stringModes.eq(old.stageId === 0 ? 0 : 3.5)).toBe(true)
+    expect(harness.controller.autoSaveEnabled).toBe(true)
+    expect(harness.controller.decimals).toBe(2)
   })
 
-  it.each([
-    { version: 1, stageId: 0, resources: { particles: '77' } },
-    { version: 2, stageId: 1, resources: { energy: '500' } },
-    { version: 2, stageId: 1, resources: {}, upgradeLevels: { gravity: 1, timeCompression: 3 } },
-    { version: 2, stageId: 1, resources: {}, upgradeLevels: { gravity: 1, spacetimeCurvature: 1 } },
-    { version: 2, stageId: 1, resources: {}, upgradeLevels: { gravity: 1, stringModeGen: 1 } },
-    { version: 2, stageId: 2, resources: {}, upgradeLevels: { gravity: 1 } },
-  ])('语义不兼容的旧进度暂停写入并保持原文', old => {
-    const raw = JSON.stringify({ ...old, savedAt: 1 })
-    const harness = createHarness({ storage: createMemoryStorage({ [DEFAULT_SAVE_KEY]: raw }) })
-    expect(harness.controller.restore()).toMatchObject({ status: 'failed', code: 'version-incompatible' })
-    expect(harness.controller.readOriginalSaveText()).toBe(raw)
-    harness.advance(20_000)
-    expect(harness.controller.tickAutoSave()).toBe(false)
-    expect(harness.storage.getItem(DEFAULT_SAVE_KEY)).toBe(raw)
-  })
-
-  it('校正等级和已解锁库存，兼容乱序 v3 存档且保留后续组库存', () => {
-    const engine = new GameEngine(config)
-    engine.setDevPhase('0D')
-    const save = { ...serializeGameState(engine.state, 1), firstParticle: 'photon' }
-    save.upgradeLevels.spacetimeCurvature = 2
-    save.upgradeLevels.inflation = 99
-    save.reheatProgress = '2'
-    save.autoCondense = true
-    save.unlockedParticles.electron = true
-    save.particles.electron = '3'
-    save.unlockedParticles.higgs = true
-    save.particles.higgs = '3456.25'
-    const result = deserializeSave(save, config)
-    expect(result).toMatchObject({ ok: true, notice: '存档数据已校正。' })
-    if (!result.ok) return
-    expect(result.state.upgradeLevels).toEqual({ gravity: 1, spacetimeCurvature: 8, inflation: 3 })
-    expect(result.state.reheatProgress.eq(1)).toBe(true)
-    expect(result.state.particles.electron.eq(1000)).toBe(true)
-    expect(result.state.particles.higgs.eq('3456.25')).toBe(true)
-    expect(result.state.unlockedParticles.higgs).toBe(true)
-    expect(getCurrentParticleGroup(result.state)?.id).toBe('G1')
-    expect(result.state).not.toHaveProperty('firstParticle')
-    expect(result.state.autoCondense).toBe(false)
-  })
-
-  it('缺少后续迁移函数时拒绝', () => {
-    const save = JSON.parse(serializeSaveJson(new GameEngine(config).state, 1))
-    save.version = 1
-    save.version = SAVE_SCHEMA_VERSION
-    expect(migrateSaveData(save, SAVE_SCHEMA_VERSION + 1)).toMatchObject({ ok: false, code: 'invalid' })
-  })
-
-  it('迁移函数未更新版本时拒绝', () => {
-    const save = JSON.parse(serializeSaveJson(new GameEngine(config).state, 1))
-    save.version = 1
-    const original = SAVE_MIGRATIONS[1]
-    SAVE_MIGRATIONS[1] = (raw) => raw
-    try {
-      expect(migrateSaveData(save, 2)).toMatchObject({ ok: false, code: 'invalid' })
-    } finally {
-      SAVE_MIGRATIONS[1] = original
-    }
+  it('导出 JSON 包含当前版本与保存时间', () => {
+    const harness = createHarness()
+    const parsed = JSON.parse(serializeSaveJson(harness.engine.state, T0))
+    expect(parsed.version).toBe(SAVE_SCHEMA_VERSION)
+    expect(parsed.savedAt).toBe(T0)
   })
 })
 
-describe('离线结算与大阶段推进偏好', () => {
-  it('不限制离线时长，按现实秒衰减，也不会替玩家购买或切换子阶段', () => {
-    const origin = createHarness()
-    origin.engine.setDevPhase('0B')
-    origin.engine.state.resources.stringModes = D(10)
-    origin.controller.saveNow()
-    const restored = createHarness({ storage: origin.storage })
-    restored.advance(10_000)
-    const first = restored.controller.restore()
-    expect(first.status).toBe('restored')
-    expect(restored.engine.state.resources.stringModes.toNumber()).toBeCloseTo(10 * 0.99 ** 10, 9)
-    restored.advance(365 * 24 * 3600 * 1000)
-    restored.controller.restore()
-    expect(restored.engine.state.resources.energy.eq(365 * 24 * 3600 + 10)).toBe(true)
-    expect(restored.engine.state.phase).toBe('0B')
-    expect(restored.engine.state.upgradeLevels.spacetimeCurvature).toBe(0)
-    expect(restored.engine.settleOffline(-100)).toBeNull()
-    expect(restored.engine.settleOffline(Infinity)).toBeNull()
+describe('双版本旧存档及 v4 恢复回归', () => {
+  const legacy = {
+    version: 3, savedAt: T0, phase: '0D',
+    resources: { energy: '5e11', stringModes: '24.75' },
+    upgradeLevels: { gravity: 1, spacetimeCurvature: 8, inflation: 2 },
+    particles: { darkMatter: '700.5', photon: '1250' },
+    unlockedParticles: { darkMatter: true, photon: true },
+    autoCondense: true, reheatProgress: '1', stats: { playTimeSeconds: 317 },
+  }
+
+  it('识别咒术版 v3，完整保留实际粒子库存，按已解锁种数收紧弦模上限', () => {
+    const outcome = deserializeSave(legacy, GAME_CONFIG)
+    expect(outcome.ok).toBe(true)
+    if (!outcome.ok) return
+    expect(outcome.migrated).toBe(true)
+    expect(outcome.hasSettings).toBe(false)
+    const state = outcome.state
+    expect(state.stringModes).toBe(16)
+    expect(state.inflationLevel).toBe(1)
+    expect(state.particles.darkMatter.eq('700.5')).toBe(true)
+    expect(state.particles.photon.eq(1250)).toBe(true)
+    expect(state.universeTime.eq('1e-32')).toBe(true)
+    expect(state.stats.firstCompletedGroup).toBe('G1')
+    expect(state).not.toHaveProperty('autoCondense')
   })
 
-  it('0C 离线冻结进度与自动凝聚，稳定弦模完整保留', () => {
-    const origin = createHarness()
-    origin.engine.setDevPhase('0C')
-    origin.engine.setAutoCondense(true)
-    origin.engine.state.reheatProgress = D('0.9995')
-    origin.engine.state.resources.stringModes = D(20)
-    origin.controller.saveNow()
-    const target = createHarness({ storage: origin.storage })
-    target.advance(3_600_000)
-    expect(target.controller.restore()).toMatchObject({ status: 'restored', offline: { seconds: 3600 } })
-    expect(target.engine.state.phase).toBe('0C')
-    expect(target.engine.state.resources.energy.eq('3.6e11')).toBe(true)
-    expect(target.engine.state.resources.stringModes.eq(20)).toBe(true)
-    expect(target.engine.state.reheatProgress.eq('0.9995')).toBe(true)
-    expect(target.engine.state.autoCondense).toBe(true)
+  it('保留咒术旧档已显示的宇宙时间，弦模向下取整且没有曲率返还', () => {
+    const outcome = deserializeSave({
+      ...legacy, phase: '0B', particles: {}, unlockedParticles: {},
+      resources: { energy: '180', stringModes: '2.99' },
+      upgradeLevels: { gravity: 1, spacetimeCurvature: 4, inflation: 0 },
+      reheatProgress: '0',
+    }, GAME_CONFIG)
+    expect(outcome.ok).toBe(true)
+    if (!outcome.ok) return
+    expect(outcome.state.stringModes).toBe(2)
+    expect(outcome.state.universeTime.eq_tolerance(D(10).pow(-39.5))).toBe(true)
   })
 
-  it.each(['auto', 'manual'] as const)('载入已达标 0D 自动结算并保留 %s 偏好，完成档重载保留产出', mode => {
-    const origin = createHarness()
-    origin.controller.setAdvancementMode(mode)
-    origin.engine.setDevPhase('0D')
-    fillParticleBatches(origin.engine)
-    origin.engine.state.resources.energy = D('2e11')
-    origin.engine.state.resources.stringModes = D(4)
-    origin.controller.saveNow()
-    const restored = createHarness({ storage: origin.storage })
-    restored.advance(10_000)
-    const outcome = restored.controller.restore()
-    expect(outcome).toMatchObject({ status: 'restored', offline: { seconds: 10 } })
-    expect(restored.controller.advancementMode).toBe(mode)
-    expect(restored.engine.state.phase).toBe('complete')
-    expect(restored.engine.state.resources.energy.eq(0)).toBe(true)
-    restored.engine.simulate(2)
-    restored.controller.saveNow()
-    restored.advance(1000)
-    restored.controller.restore()
-    expect(restored.engine.state.resources.energy.eq('3.06e11')).toBe(true)
-    expect(restored.engine.state.particles.darkMatter.eq(1500)).toBe(true)
-  })
-
-  it('重复载入同一旧 0D 记录会从同一保存时间重新结算，后组已解锁也产出', () => {
-    const origin = createHarness()
-    origin.engine.setDevPhase('0D')
-    origin.engine.state.unlockedParticles.photon = true
-    origin.engine.state.particles.photon = D(1500)
-    origin.controller.saveNow()
-    const restored = createHarness({ storage: origin.storage })
-    restored.advance(20_000)
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      const outcome = restored.controller.restore()
-      expect(outcome.status).toBe('restored')
-      if (outcome.status !== 'restored') throw Error('expected restore')
-      expect(outcome.offline?.particlesGained.eq(1000)).toBe(true)
-      expect(restored.engine.state.particles.photon.eq(2500)).toBe(true)
-      expect(restored.engine.state.phase).toBe('0D')
-      expect(getCurrentParticleGroup(restored.engine.state)?.id).toBe('G1')
+  it('识别正常版扁平 v3，并拒绝混合结构和未知粒子', () => {
+    const normal = {
+      ...serializeGameState(createTestEngine().state, T0), version: 3,
+      phase: '0B', gravityUnlocked: true, stringModes: 6, settings: { autoSave: false, decimals: 4 },
     }
-  })
-})
-
-describe('开发者存档隔离', () => {
-  it('开发者存档写入独立键，不影响正式存档', () => {
-    const storage = createMemoryStorage()
-    const prodEngine = new GameEngine(config)
-    prodEngine.state.resources['energy'] = D(10)
-    const prod = new SaveController({ config, engine: prodEngine, storage })
-    expect(prod.saveNow().ok).toBe(true)
-    const prodSnapshot = storage.getItem(DEFAULT_SAVE_KEY)
-
-    const devHarness = createHarness({ storage, saveKey: `${DEFAULT_SAVE_KEY}.dev` })
-    devHarness.engine.state.resources['energy'] = D('1e6')
-    expect(devHarness.controller.saveNow().ok).toBe(true)
-
-    expect(storage.getItem(DEFAULT_SAVE_KEY)).toBe(prodSnapshot)
-    expect(storage.getItem(`${DEFAULT_SAVE_KEY}.dev`)).not.toBeNull()
-
-    const restoredProd = createHarness({ storage })
-    restoredProd.controller.restore()
-    expect(restoredProd.engine.state.resources['energy'].eq(10)).toBe(true)
+    const parsed = deserializeSave(normal, GAME_CONFIG)
+    expect(parsed.ok).toBe(true)
+    if (!parsed.ok) return
+    expect(parsed.state.universeTime.eq('1e-43')).toBe(true)
+    expect(parsed.state.settings).toEqual(normal.settings)
+    expect(deserializeSave({ ...legacy, energy: '20' }, GAME_CONFIG).ok).toBe(false)
+    expect(deserializeSave({ ...legacy, particles: { unknown: '10' } }, GAME_CONFIG).ok).toBe(false)
   })
 
-  it('开发者模式与正式模式的自动保存设置互不影响', () => {
-    const storage = createMemoryStorage()
-    const prod = new SaveController({
-      config,
-      engine: new GameEngine(config),
-      storage,
-      saveKey: DEFAULT_SAVE_KEY,
-      settingsKey: SETTINGS_KEY,
-    })
-    const dev = new SaveController({
-      config,
-      engine: new GameEngine(config),
-      storage,
-      saveKey: `${DEFAULT_SAVE_KEY}.dev`,
-      settingsKey: `${SETTINGS_KEY}.dev`,
-    })
+  it('修复旧咒术阶段标记落后于已购升级的情况，避免读档后卡住', () => {
+    const outcome = deserializeSave({
+      ...legacy, phase: '0A', particles: {}, unlockedParticles: {}, reheatProgress: '0',
+      upgradeLevels: { gravity: 0, spacetimeCurvature: 3, inflation: 0 },
+    }, GAME_CONFIG)
+    expect(outcome.ok).toBe(true)
+    if (!outcome.ok) return
+    expect(outcome.state.phase).toBe('0B')
+    expect(outcome.state.gravityUnlocked).toBe(true)
+    expect(outcome.state.compressionLevel).toBe(3)
+  })
 
-    prod.setAutoSave(false)
-    expect(dev.autoSaveEnabled).toBe(true)
+  it('硬重置写入失败时保留内存与持久化的原进度', () => {
+    const engine = createTestEngine()
+    engine.injectResource('energy', '100')
+    const storage = createMemoryStorage({ [DEFAULT_SAVE_KEY]: serializeSaveJson(engine.state, T0) })
+    const original = storage.getItem(DEFAULT_SAVE_KEY)
+    const controller = new SaveController({
+      engine, config: GAME_CONFIG, storage: { ...storage, setItem() { throw new Error('write failed') } },
+    })
+    const state = engine.state
+    expect(controller.hardReset().ok).toBe(false)
+    expect(engine.state).toBe(state)
+    expect(storage.getItem(DEFAULT_SAVE_KEY)).toBe(original)
+  })
 
-    const prodReloaded = new SaveController({
-      config,
-      engine: new GameEngine(config),
-      storage,
-      saveKey: DEFAULT_SAVE_KEY,
-      settingsKey: SETTINGS_KEY,
-    })
-    const devReloaded = new SaveController({
-      config,
-      engine: new GameEngine(config),
-      storage,
-      saveKey: `${DEFAULT_SAVE_KEY}.dev`,
-      settingsKey: `${SETTINGS_KEY}.dev`,
-    })
-    expect(prodReloaded.autoSaveEnabled).toBe(false)
-    expect(devReloaded.autoSaveEnabled).toBe(true)
+  it('自动保存打开时恢复后检查点使同一段离线时间只持久化结算一次', () => {
+    const original = createTestEngine()
+    original.injectResource('energy', '5')
+    original.buyGravity()
+    const storage = createMemoryStorage({ [DEFAULT_SAVE_KEY]: serializeSaveJson(original.state, T0) })
+    const now = () => T0 + 10_000
+    const first = createTestEngine()
+    const next = createTestEngine()
+    const restore = (engine: typeof first) => new SaveController({ config: GAME_CONFIG, engine, storage, now }).restore()
+    expect(restore(first).status).toBe('restored')
+    expect(first.state.energy.eq(12.5)).toBe(true)
+    expect(restore(next).status).toBe('restored')
+    expect(next.state.energy.eq(12.5)).toBe(true)
+    expect(next.state.universeTime.eq(first.state.universeTime)).toBe(true)
   })
 })

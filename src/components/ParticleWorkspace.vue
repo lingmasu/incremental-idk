@@ -112,7 +112,7 @@ async function select(id: ParticleId): Promise<void> {
           <span class="detail-symbol" aria-hidden="true">{{ selected.symbol }}</span>
           <div>
             <h3 id="detail-heading">{{ selected.name }}</h3>
-            <p>{{ selected.id === 'darkMatter' ? NAMES.particleMatrix.outside : selected.group }} · {{ status(selected) }}</p>
+            <p>{{ selected.id === 'darkMatter' ? NAMES.particleMatrix.outside : selected.category }} · {{ status(selected) }}</p>
           </div>
           <button type="button" class="chrome-button back-matrix" @click="matrix?.scrollIntoView({ block: 'start' })">返回矩阵</button>
         </header>
@@ -121,12 +121,11 @@ async function select(id: ParticleId): Promise<void> {
           <div v-if="!selected.unlocked"><dt>解锁消耗</dt><dd>{{ selected.cost }} {{ NAMES.units.energy }} + {{ selected.stringCost }} {{ NAMES.resources.stringModes }}</dd></div>
           <div><dt>库存</dt><dd>{{ selected.stock }}</dd></div>
           <div><dt>自动产生</dt><dd>{{ selected.rate }} / 秒</dd></div>
-          <div><dt>数量档位</dt><dd>{{ selected.tier }} / {{ selected.maxTier }}</dd></div>
         </dl>
         <p class="effect">
           <span>{{ selected.effect }}</span>
           <strong v-if="selected.unlocked && selected.bonus !== null">
-            {{ selected.id === 'darkMatter' ? (complete ? '已生效' : '带入下一阶段') : '后续共振' }} +{{ selected.bonus }}%
+            {{ complete ? '带入下一阶段' : NAMES.resources.energy + '产量' }} +{{ selected.bonus }}%
           </strong>
         </p>
         <p v-if="!selected.unlocked && !reheat" class="muted">进入 0D {{ NAMES.stages['0D'] }}后按组解锁。</p>
@@ -141,7 +140,7 @@ async function select(id: ParticleId): Promise<void> {
         >解锁{{ selected.name }}</button>
         <button v-if="reheat" type="button" class="chrome-button condense-link" @click="emit('condense')">返回主界面凝聚{{ NAMES.resources.stringModes }}</button>
         <p v-if="currentGroup" class="next-group">
-          {{ currentGroup.id === 'G5' ? '完成本组后自动进入下一阶段。' : '本组全部解锁后开放下一组。' }}
+          {{ currentGroup.id === 'G5' ? '全部 18 种各达到 1,000 个后自动结算。' : '本组全部解锁后开放下一组。' }}
         </p>
       </section>
     </div>

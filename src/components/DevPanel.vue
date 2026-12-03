@@ -49,8 +49,8 @@ const emit = defineEmits<{ preview: [effect: StageTransition]; 'toggle-compariso
       <button type="button" class="dev-button" @click="store.devInject('energy', '1e6')">
         +1e6 {{ NAMES.units.energy }}
       </button>
-      <button type="button" class="dev-button" @click="store.devInject('stringModes', '100')">
-        +100 {{ NAMES.resources.stringModes }}
+      <button type="button" class="dev-button" @click="store.devInject('stringModes', String(GAME_CONFIG.phase0.stringModeCap))">
+        补满 {{ NAMES.resources.stringModes }}
       </button>
     </div>
 
@@ -64,11 +64,11 @@ const emit = defineEmits<{ preview: [effect: StageTransition]; 'toggle-compariso
 
     <div class="dev-row">
       <button
-        v-for="stage in GAME_CONFIG.stages.filter(item => item.id !== 'complete')"
-        :key="stage.id"
+        v-for="stage in GAME_CONFIG.phases.filter(item => item.phase !== 'complete')"
+        :key="stage.phase"
         type="button"
         class="dev-button"
-        @click="store.devSetPhase(stage.id)"
+        @click="store.devSetPhase(stage.phase)"
       >
         跳到「{{ stage.name }}」
       </button>

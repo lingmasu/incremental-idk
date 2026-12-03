@@ -1,14 +1,12 @@
-import { GAME_CONFIG, PARTICLES, type GameConfig } from '../src/config'
-import type { GameEngine } from '../src/game/engine'
-import { D } from '../src/utils/bigNumber'
+import { GAME_CONFIG } from '../src/config'
+import { GameEngine } from '../src/game/engine'
 
-export function makeTestConfig(): GameConfig {
-  return structuredClone(GAME_CONFIG)
+export const testConfig = GAME_CONFIG
+
+export function makeTestConfig() {
+  return GAME_CONFIG
 }
 
-export function fillParticleBatches(engine: GameEngine): void {
-  for (const { id } of PARTICLES) {
-    engine.state.unlockedParticles[id] = true
-    engine.state.particles[id] = D(engine.config.balance.particleBatch)
-  }
+export function createTestEngine(): GameEngine {
+  return new GameEngine(GAME_CONFIG)
 }

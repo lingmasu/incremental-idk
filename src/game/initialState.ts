@@ -1,16 +1,42 @@
-import { PARTICLES, type ParticleId } from '../config'
-import { D, type Decimal } from '../utils/bigNumber'
+import type { GameConfig, ParticleId } from '../config'
+import { UNIVERSE_TIME_SECONDS } from '../config'
+import { D, dZero, type Decimal } from '../utils/bigNumber'
 import type { GameState } from './types'
 
-export function createInitialState(): GameState {
+export function createParticleRecord<T>(
+  config: GameConfig,
+  factory: (particleId: ParticleId) => T,
+): Record<ParticleId, T> {
+  const record = {} as Record<ParticleId, T>
+  for (const particle of config.particles) {
+    record[particle.id] = factory(particle.id)
+  }
+  return record
+}
+
+export function createInitialState(config: GameConfig): GameState {
+  const particles = createParticleRecord<Decimal>(config, () => dZero())
+  const unlockedParticles = createParticleRecord<boolean>(config, () => false)
+
   return {
     phase: '0A',
-    resources: { energy: D(0), stringModes: D(0) },
-    upgradeLevels: { gravity: 0, spacetimeCurvature: 0, inflation: 0 },
-    particles: Object.fromEntries(PARTICLES.map(({ id }) => [id, D(0)])) as Record<ParticleId, Decimal>,
-    unlockedParticles: Object.fromEntries(PARTICLES.map(({ id }) => [id, false])) as Record<ParticleId, boolean>,
-    autoCondense: false,
-    reheatProgress: D(0),
-    stats: { playTimeSeconds: 0 },
+    energy: D(config.startingEnergy),
+    universeTime: D(UNIVERSE_TIME_SECONDS.planck),
+    stringModes: 0,
+    gravityUnlocked: false,
+    compressionLevel: 0,
+    inflationLevel: 0,
+    reheatProgress: dZero(),
+    particles,
+    unlockedParticles,
+    stats: {
+      playTimeSeconds: 0,
+      firstCompletedGroup: null,
+      phase0CompletedAtSeconds: null,
+    },
+    settings: {
+      autoSave: true,
+      decimals: 2,
+    },
   }
 }

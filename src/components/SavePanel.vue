@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 const props = defineProps<{
   autoSaveEnabled: boolean
@@ -23,11 +23,15 @@ const emit = defineEmits<{
 }>()
 
 const fileInput = ref<HTMLInputElement | null>(null)
+const cancelButton = ref<HTMLButtonElement | null>(null)
+watch(() => props.pendingAction, action => {
+  if (action === 'reset') cancelButton.value?.focus()
+}, { flush: 'post' })
 
 const confirmation = {
   import: { message: '导入存档会覆盖当前进度。', action: '确认导入' },
   overwrite: { message: '将用当前进度覆盖无法恢复的原存档。', action: '确认覆盖' },
-  reset: { message: '重置会永久清除当前存档和游戏进度。游戏将从 0A 重新开始，设置会保留。', action: '确认重置' },
+  reset: { message: '硬重置会清空当前进度，从 0A 重新开始，将自动保存和小数位数恢复默认，并立即写入新存档。建议先导出存档。', action: '确认重置' },
 }
 
 const lastSavedText = computed(() => {
@@ -69,7 +73,7 @@ async function onFileChange(event: Event): Promise<void> {
       </button>
       <button type="button" class="save-button" @click="emit('export')">导出存档</button>
       <button type="button" class="save-button" @click="openFilePicker">导入存档</button>
-      <button type="button" class="save-button save-button-warn" @click="emit('request-reset')">重置存档</button>
+      <button type="button" class="save-button save-button-warn" @click="emit('request-reset')">硬重置</button>
       <input
         ref="fileInput"
         class="save-file-input"
@@ -108,7 +112,7 @@ async function onFileChange(event: Event): Promise<void> {
         <button type="button" class="save-button save-button-warn" @click="emit('confirm-action')">
           {{ confirmation[pendingAction].action }}
         </button>
-        <button type="button" class="save-button" @click="emit('cancel-action')">取消</button>
+        <button ref="cancelButton" type="button" class="save-button" @click="emit('cancel-action')">取消</button>
       </div>
     </section>
   </section>

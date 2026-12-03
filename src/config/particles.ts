@@ -1,6 +1,7 @@
 import { NAMES } from './names'
+import type { ParticleDef, ParticleGroupDef, ParticleGroupId, ParticleId } from './types'
 
-export const PARTICLES = [
+const THEMED_PARTICLES = [
   { id: 'up', ...NAMES.particles.up, group: NAMES.particleGroups.quarks, effect: `带入${NAMES.particles.up.name}激发线。` },
   { id: 'down', ...NAMES.particles.down, group: NAMES.particleGroups.quarks, effect: `带入${NAMES.particles.down.name}激发线。` },
   { id: 'charm', ...NAMES.particles.charm, group: NAMES.particleGroups.quarks, effect: `后续用于${NAMES.particleGroups.quarks}共振。` },
@@ -18,22 +19,23 @@ export const PARTICLES = [
   { id: 'W', ...NAMES.particles.W, group: NAMES.particleGroups.gaugeBosons, effect: `后续用于${NAMES.forces.weakForce}转换。` },
   { id: 'Z', ...NAMES.particles.Z, group: NAMES.particleGroups.gaugeBosons, effect: '后续用于共振。' },
   { id: 'higgs', ...NAMES.particles.higgs, group: NAMES.particleGroups.scalarBosons, effect: `后续用于${NAMES.higgsShort}耦合。` },
-  { id: 'darkMatter', ...NAMES.particles.darkMatter, group: NAMES.particleGroups.darkMatter, effect: `每批全局${NAMES.resources.energy}产量 +2%，最多 +20%。` },
+  { id: 'darkMatter', ...NAMES.particles.darkMatter, group: NAMES.particleGroups.darkMatter, effect: `每个使全局${NAMES.resources.energy}产量 +0.002%，最多 +20%。` },
 ] as const
 
-export type ParticleId = (typeof PARTICLES)[number]['id']
-export const PARTICLE_GROUPS = [
-  { id: 'G1', price: '2e11', particles: ['darkMatter'] },
-  { id: 'G2', price: '4e11', particles: ['up', 'down', 'electron', 'electronNeutrino', 'photon'] },
-  { id: 'G3', price: '6e11', particles: ['charm', 'strange', 'muon', 'muonNeutrino'] },
-  { id: 'G4', price: '7e11', particles: ['top', 'bottom', 'tau', 'tauNeutrino'] },
-  { id: 'G5', price: '8e11', particles: ['gluon', 'W', 'Z', 'higgs'] },
-] as const satisfies readonly { id: string; price: string; particles: readonly ParticleId[] }[]
+const GROUP_PRICES: Record<ParticleGroupId, string> = {
+  G1: '1e11', G2: '2e11', G3: '4e11', G4: '8e11', G5: '1.6e12',
+}
+export const PARTICLE_GROUPS: ParticleGroupDef[] = [
+  { id: 'G1', name: NAMES.particleMatrix.groups.G1, description: '', particleIds: ['darkMatter'] },
+  { id: 'G2', name: NAMES.particleMatrix.groups.G2, description: '', particleIds: ['up', 'down', 'electron', 'electronNeutrino', 'photon'] },
+  { id: 'G3', name: NAMES.particleMatrix.groups.G3, description: '', particleIds: ['charm', 'strange', 'muon', 'muonNeutrino'] },
+  { id: 'G4', name: NAMES.particleMatrix.groups.G4, description: '', particleIds: ['top', 'bottom', 'tau', 'tauNeutrino'] },
+  { id: 'G5', name: NAMES.particleMatrix.groups.G5, description: '', particleIds: ['gluon', 'W', 'Z', 'higgs'] },
+]
 
-// 第 1 阶段效果参数。第 0 阶段预览档位，后续生产链消费这些参数。
-export const RESONANCE_PARTICLES: ReadonlySet<ParticleId> = new Set([
-  'charm', 'strange', 'top', 'bottom', 'electronNeutrino', 'muon', 'muonNeutrino', 'tau', 'tauNeutrino', 'Z',
-])
+export const PARTICLES: (ParticleDef & { category: string })[] = THEMED_PARTICLES.map(({ group: category, ...particle }) => {
+  const group = PARTICLE_GROUPS.find(item => item.particleIds.includes(particle.id))!.id
+  return { ...particle, category, group, unlockCost: GROUP_PRICES[group] }
+})
 
-export const STARTER_PARTICLES = ['photon', 'electron', 'up', 'down'] as const
-export type StarterParticle = (typeof STARTER_PARTICLES)[number]
+export const STARTER_PARTICLES = ['photon', 'electron', 'up', 'down'] as const satisfies readonly ParticleId[]

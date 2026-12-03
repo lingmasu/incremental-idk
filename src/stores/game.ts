@@ -1,11 +1,11 @@
 import { defineStore } from 'pinia'
 import { computed, markRaw, ref, shallowRef } from 'vue'
-import { GAME_CONFIG, type ParticleId, type Phase, type ResourceId, type UpgradeId } from '../config'
+import { GAME_CONFIG, type Decimals, type ParticleId, type Phase, type ResourceId, type UpgradeId } from '../config'
 import { GameEngine } from '../game/engine'
 import { DEFAULT_SAVE_KEY, type DeserializeResult } from '../game/save'
 import { SETTINGS_KEY, SaveController, type ImportOutcome } from '../game/saveController'
 import { buildSnapshot, formatOffline } from '../game/snapshot'
-import type { OfflineResult } from '../game/types'
+import { settleOffline, shouldShowOfflineSummary, type OfflineSummary } from '../game/offline'
 import { createBrowserSaveStorage } from '../storage/browserStorage'
 
 const PUBLISH_INTERVAL_MS = 100
@@ -30,22 +30,25 @@ export const useGameStore = defineStore('game', () => {
 
   const loadError = ref(restored.status === 'failed' ? '存档读取失败 · ' + restored.message : null)
   const autoSaveEnabled = ref(saves.autoSaveEnabled)
-  const advancementMode = ref(saves.advancementMode)
+  const decimals = ref(saves.decimals)
   const lastSavedAt = ref(saves.lastSavedAt)
   const saveMessage = ref<string | null>(
-    restored.status === 'restored' ? restored.notice : null,
+    restored.status === 'restored' && restored.migrated ? '旧存档已迁移到 v4。' : null,
   )
   const offlineSummary = ref<ReturnType<typeof formatOffline> | null>(null)
   const phaseTransition = shallowRef<{ from: Phase; to: Phase; sourceEnergy?: number } | null>(null)
   const revision = ref(0)
   let frameId: number | null = null
-  let lastFrameAt = 0
+  let lastFrameAt: number | null = null
   let lastPublishAt = 0
   let hiddenAt: number | null = null
   let running = false
 
-  function setOfflineSummary(result: OfflineResult | null): void {
-    offlineSummary.value = result && result.seconds >= 1 ? formatOffline(result) : null
+  function setOfflineSummary(result: OfflineSummary): void {
+    if (result.reason === 'clock-rollback') {
+      saveMessage.value = '检测到系统时间回拨，已跳过离线收益。'
+    }
+    offlineSummary.value = result.applied && shouldShowOfflineSummary(result) ? formatOffline(result, decimals.value) : null
   }
 
   if (restored.status === 'restored') setOfflineSummary(restored.offline)
@@ -67,8 +70,7 @@ export const useGameStore = defineStore('game', () => {
 
   function frame(now: number): void {
     const before = engine.state.phase
-    engine.tick((now - lastFrameAt) / 1000)
-    lastFrameAt = now
+    tickVisible(now)
     if (before !== engine.state.phase || now - lastPublishAt >= PUBLISH_INTERVAL_MS) {
       lastPublishAt = now
       publishPhase(before)
@@ -82,17 +84,54 @@ export const useGameStore = defineStore('game', () => {
     frameId = requestAnimationFrame(frame)
   }
 
+  function tickVisible(now: number): void {
+    if (lastFrameAt !== null && now <= lastFrameAt) return
+    if (lastFrameAt !== null) engine.tick((now - lastFrameAt) / 1000)
+    lastFrameAt = now
+  }
+
+  function checkpoint(): void {
+    if (!saves.autoSaveEnabled || saves.saveBlocked) return
+    const result = saves.saveNow()
+    if (result.ok) lastSavedAt.value = result.savedAt
+    else saveMessage.value = '自动保存失败：' + result.message
+  }
+
+  function settleHidden(now: number): void {
+    if (hiddenAt === null) return
+    const before = engine.state.phase
+    const offline = settleOffline(engine.state, engine.config, hiddenAt, now)
+    hiddenAt = now
+    if (offline.applied) {
+      setOfflineSummary(offline)
+      publishPhase(before)
+    }
+  }
+
+  function onPageHide(): void {
+    if (frameId !== null) cancelAnimationFrame(frameId)
+    frameId = null
+    const now = performance.now()
+    if (hiddenAt !== null) settleHidden(now)
+    else {
+      const before = engine.state.phase
+      tickVisible(now)
+      publishPhase(before)
+      hiddenAt = now
+    }
+    lastFrameAt = null
+    checkpoint()
+  }
+
   function onVisibilityChange(): void {
     if (document.hidden) {
-      if (frameId !== null) cancelAnimationFrame(frameId)
-      frameId = null
-      hiddenAt ??= Date.now()
+      if (hiddenAt === null) onPageHide()
       return
     }
     if (hiddenAt !== null) {
-      setOfflineSummary(engine.settleOffline((Date.now() - hiddenAt) / 1000))
+      settleHidden(performance.now())
       hiddenAt = null
-      publish()
+      checkpoint()
     }
     if (frameId === null) {
       lastFrameAt = performance.now()
@@ -105,27 +144,27 @@ export const useGameStore = defineStore('game', () => {
     if (running) return
     running = true
     document.addEventListener('visibilitychange', onVisibilityChange)
+    window.addEventListener('pagehide', onPageHide)
+    window.addEventListener('pageshow', onVisibilityChange)
     onVisibilityChange()
   }
 
   function stop(): void {
     running = false
     document.removeEventListener('visibilitychange', onVisibilityChange)
+    window.removeEventListener('pagehide', onPageHide)
+    window.removeEventListener('pageshow', onVisibilityChange)
     if (frameId !== null) cancelAnimationFrame(frameId)
     frameId = null
     hiddenAt = null
+    lastFrameAt = null
   }
 
   function buy(id: UpgradeId): boolean {
     const phase = engine.state.phase
     const sourceEnergy = id === 'expansion' ? snapshot.value.visual.energyIntensity : undefined
-    const purchased = engine.buyUpgrade(id)
-    if (purchased && id === 'expansion' && saves.autoSaveEnabled && !saves.saveBlocked) {
-      // The purchase already entered 0B. A refresh during the shot should restore that checkpoint.
-      const result = saves.saveNow()
-      if (result.ok) lastSavedAt.value = result.savedAt
-      else saveMessage.value = '自动保存失败：' + result.message
-    }
+    const purchased = id === 'expansion' ? engine.startExpansion() : engine.buyUpgrade(id === 'spacetimeCurvature' ? 'curvature' : id)
+    if (purchased && id === 'expansion') checkpoint()
     publishPhase(phase, sourceEnergy)
     return purchased
   }
@@ -137,14 +176,15 @@ export const useGameStore = defineStore('game', () => {
     return purchased
   }
 
-  function condense(count: 1 | 10): boolean {
-    const condensed = engine.condenseManually(count)
+  function condense(): boolean {
+    const condensed = engine.condenseStringMode()
     publish()
     return condensed
   }
 
-  function setAutoCondense(enabled: boolean): void {
-    engine.setAutoCondense(enabled)
+  function setDecimals(value: Decimals): void {
+    saves.setDecimals(value)
+    decimals.value = saves.decimals
     publish()
   }
 
@@ -187,13 +227,15 @@ export const useGameStore = defineStore('game', () => {
   }
 
   function resetSave(): boolean {
-    const result = saves.resetSave()
+    const result = saves.hardReset()
     if (!result.ok) {
       saveMessage.value = '重置失败 · ' + result.message
       return false
     }
     loadError.value = null
-    lastSavedAt.value = null
+    lastSavedAt.value = result.savedAt
+    autoSaveEnabled.value = saves.autoSaveEnabled
+    decimals.value = saves.decimals
     offlineSummary.value = null
     phaseTransition.value = null
     saveMessage.value = '存档已重置，游戏已从头开始。'
@@ -213,12 +255,15 @@ export const useGameStore = defineStore('game', () => {
       saveMessage.value = '导入失败 · ' + result.message
       return result
     }
-    setOfflineSummary(result.offline)
+    offlineSummary.value = null
+    phaseTransition.value = null
+    autoSaveEnabled.value = saves.autoSaveEnabled
+    decimals.value = saves.decimals
     publish()
     loadError.value = null
     lastSavedAt.value = saves.lastSavedAt
     const message = result.persisted ? '已导入并写入本地存档' : '已导入，尚未写入本地存档'
-    saveMessage.value = result.notice ? message + '。' + result.notice : message
+    saveMessage.value = message
     return result
   }
 
@@ -229,7 +274,7 @@ export const useGameStore = defineStore('game', () => {
   }
 
   function devSetPhase(phase: Phase): void {
-    if (!devMode || !engine.setDevPhase(phase)) return
+    if (!devMode || !engine.setPhase(phase)) return
     publish()
   }
 
@@ -251,9 +296,9 @@ export const useGameStore = defineStore('game', () => {
   }
 
   return {
-    snapshot, phaseTransition, offlineSummary, advancementMode, storagePersistent, loadError, autoSaveEnabled,
+    snapshot, phaseTransition, offlineSummary, decimals, storagePersistent, loadError, autoSaveEnabled,
     lastSavedAt, saveMessage, start, stop, buy, unlockParticle, condense,
-    setAutoCondense, toggleAutoSave, saveNow, exportSaveJson, exportOriginalSaveText,
+    setDecimals, toggleAutoSave, saveNow, exportSaveJson, exportOriginalSaveText,
     confirmOverwrite, resetSave, checkImport, importSave, devInject, devSetPhase, devSetSpeed, devFastForward, devDumpState,
   }
 })
