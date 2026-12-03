@@ -43,9 +43,10 @@ export interface GameConfig {
     stringRetentionPerSecond: string
     reheatSpan: string
     reheatEnergyFloor: string
-    particleFirstCost: string
-    particleRepeatCost: string
+    particleEnergyPerBatch: string
     particleBatch: number
+    particleEffectMaxTiers: number
+    resonanceBonusPerTier: string
     darkMatterBonusPerBatch: string
     darkMatterBonusMaxBatches: number
   }

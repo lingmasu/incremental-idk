@@ -1,14 +1,14 @@
 import {
-  PHASES, isStarterParticle,
+  PARTICLES, PARTICLE_GROUPS, PHASES,
   type GameConfig, type ParticleId, type Phase, type ResourceId, type UpgradeId,
 } from '../config'
 import { validateConfig } from '../config/validate'
 import { D, pow, type Decimal, type DecimalSource } from '../utils/bigNumber'
 import { createInitialState } from './initialState'
-import { computeEnergyRate, computeTimeFlowRate } from './production'
-import { completeStageZero, enterReheat } from './stages'
+import { computeEnergyRate, computeParticleRate, computeTimeFlowRate } from './production'
+import { completeStageZero, enterReheat, getCurrentParticleGroup } from './stages'
 import { chargePurchase, quotePurchase, quoteUpgrade } from './upgrades'
-import type { AdvancementMode, GameState, OfflineResult } from './types'
+import type { GameState, OfflineResult } from './types'
 
 export const MAX_TICK_SECONDS = 1
 
@@ -16,7 +16,6 @@ export class GameEngine {
   readonly config: GameConfig
   state: GameState
   private speedMultiplier = 1
-  private advancementMode: AdvancementMode = 'auto'
 
   constructor(config: GameConfig, state?: GameState) {
     const errors = validateConfig(config)
@@ -54,11 +53,11 @@ export class GameEngine {
     return definition ? quoteUpgrade(this.state, definition) : null
   }
 
-  getParticleQuote(id: ParticleId) {
-    const first = !this.state.unlockedParticles[id]
-    const { particleFirstCost, particleRepeatCost } = this.config.balance
-    return quotePurchase(this.state, this.state.phase === '0D',
-      D(first ? particleFirstCost : particleRepeatCost), D(first ? 1 : 0))
+  getParticleQuote(id: ParticleId, currentGroup = getCurrentParticleGroup(this.state)) {
+    const group = PARTICLE_GROUPS.find(group => group.particles.some(member => member === id))
+    if (!group) return null
+    return quotePurchase(this.state, this.state.phase === '0D' && group === currentGroup &&
+      !this.state.unlockedParticles[id], D(group.price), D(1))
   }
 
   buyUpgrade(id: UpgradeId): boolean {
@@ -75,26 +74,16 @@ export class GameEngine {
     return true
   }
 
-  buyParticle(id: ParticleId): boolean {
-    if (!Object.hasOwn(this.state.particles, id)) return false
-    if (!chargePurchase(this.state, this.getParticleQuote(id))) return false
+  unlockParticle(id: ParticleId): boolean {
+    const quote = this.getParticleQuote(id)
+    if (!quote || !chargePurchase(this.state, quote)) return false
     this.state.unlockedParticles[id] = true
     this.state.particles[id] = this.state.particles[id].add(this.config.balance.particleBatch)
-    if (this.state.firstParticle === null && isStarterParticle(id)) this.state.firstParticle = id
-    this.completeIfAutomatic()
+    this.completeReheat()
     return true
   }
 
-  setAdvancementMode(mode: AdvancementMode): void {
-    this.advancementMode = mode
-    this.completeIfAutomatic()
-  }
-
-  completeIfAutomatic(): boolean {
-    return this.advancementMode === 'auto' && this.breakthrough()
-  }
-
-  breakthrough(): boolean {
+  completeReheat(): boolean {
     return completeStageZero(this.state, this.config)
   }
 
@@ -103,7 +92,8 @@ export class GameEngine {
   }
 
   condenseManually(count: 1 | 10): boolean {
-    if (this.state.phase !== '0B' && this.state.phase !== '0C') return false
+    if ((count !== 1 && count !== 10) ||
+        (this.state.phase !== '0B' && this.state.phase !== '0C' && this.state.phase !== '0D')) return false
     const cost = D(this.config.balance.stringModeCost).mul(count)
     if (this.state.resources.energy.lt(cost)) return false
     this.condense(D(count))
@@ -117,9 +107,10 @@ export class GameEngine {
     resources.stringModes = resources.stringModes.add(amount)
   }
 
-  private settleResources(seconds: number, online: boolean): void {
+  private settleResources(seconds: number, online: boolean): Decimal {
     const { phase, resources, autoCondense } = this.state
-    resources.energy = resources.energy.add(this.getEnergyRate().mul(seconds))
+    const energyRate = this.getEnergyRate()
+    resources.energy = resources.energy.add(energyRate.mul(seconds))
     if (phase === '0A' || phase === '0B') {
       resources.stringModes = resources.stringModes.mul(pow(this.config.balance.stringRetentionPerSecond, seconds))
     }
@@ -127,16 +118,28 @@ export class GameEngine {
       const price = this.config.balance.stringModeCost
       this.condense(this.getTimeFlowRate().mul(seconds).min(resources.energy.div(price)))
     }
+    let particlesGained = D(0)
+    if (phase === '0D') {
+      const perType = computeParticleRate(this.state, this.config, energyRate).mul(seconds)
+      for (const { id } of PARTICLES) {
+        if (!this.state.unlockedParticles[id]) continue
+        const before = this.state.particles[id]
+        this.state.particles[id] = before.add(perType)
+        particlesGained = particlesGained.add(this.state.particles[id].sub(before))
+      }
+    }
+    return particlesGained
   }
 
   settleOffline(seconds: number): OfflineResult | null {
     if (!Number.isFinite(seconds) || seconds <= 0) return null
     const { energy, stringModes } = this.state.resources
-    this.settleResources(seconds, false)
+    const particlesGained = this.settleResources(seconds, false)
     return {
       seconds,
       energyGained: this.state.resources.energy.sub(energy),
       stringsLost: stringModes.sub(this.state.resources.stringModes),
+      particlesGained,
     }
   }
 
@@ -147,7 +150,7 @@ export class GameEngine {
 
   simulate(seconds: number): void {
     if (!Number.isFinite(seconds) || seconds <= 0) return
-    this.completeIfAutomatic()
+    this.completeReheat()
     if (this.state.phase === '0C') {
       const rate = this.getTimeFlowRate().div(this.config.balance.reheatSpan)
       const remaining = D(1).sub(this.state.reheatProgress).max(0)

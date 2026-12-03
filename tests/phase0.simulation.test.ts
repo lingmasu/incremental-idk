@@ -1,12 +1,12 @@
 import { expect, it } from 'vitest'
-import { GAME_CONFIG, PARTICLES } from '../src/config'
+import { GAME_CONFIG, PARTICLE_GROUPS } from '../src/config'
 import { GameEngine } from '../src/game/engine'
 import { getTotalParticles } from '../src/game/stages'
 
 it('以 ×1、100ms 帧长从新档游玩完整第 0 阶段，无资源注入', () => {
   const engine = new GameEngine(GAME_CONFIG)
   const timestamps = { '0A': 0, '0B': 0, '0C': 0, '0D': 0, complete: 0 }
-  const order = ['photon', ...PARTICLES.filter(({ id }) => id !== 'photon').map(({ id }) => id)] as const
+  const order = PARTICLE_GROUPS.flatMap(group => group.particles)
   let ticks = 0
   let nextParticle = 0
   while (engine.state.phase !== 'complete' && ticks < 4800) {
@@ -30,11 +30,12 @@ it('以 ×1、100ms 帧长从新档游玩完整第 0 阶段，无资源注入', 
         break
       }
       case '0C':
-        if (engine.state.resources.stringModes.lt(PARTICLES.length)) engine.condenseManually(10)
         engine.buyUpgrade('inflation')
         break
       case '0D':
-        if (engine.buyParticle(order[nextParticle])) nextParticle += 1
+        if (before === '0C') expect(engine.state.resources.stringModes.eq(0)).toBe(true)
+        if (engine.state.resources.stringModes.lt(1)) engine.condenseManually(10)
+        if (engine.unlockParticle(order[nextParticle])) nextParticle += 1
         break
     }
     ticks += 1
@@ -51,8 +52,8 @@ it('以 ×1、100ms 帧长从新档游玩完整第 0 阶段，无资源注入', 
     typeof value === 'number' ? Math.round(value * 10) / 10 : value))
   expect(engine.getSpeedMultiplier()).toBe(1)
   expect(engine.state.phase).toBe('complete')
-  expect(engine.state.firstParticle).toBe('photon')
-  expect(getTotalParticles(engine.state).eq(18_000)).toBe(true)
+  expect(nextParticle).toBe(18)
+  expect(getTotalParticles(engine.state).gt(18_000)).toBe(true)
   expect(engine.state.upgradeLevels.inflation).toBe(3)
   expect(durations.total).toBeGreaterThanOrEqual(360)
   expect(durations.total).toBeLessThanOrEqual(480)

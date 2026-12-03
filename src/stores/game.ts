@@ -5,7 +5,7 @@ import { GameEngine } from '../game/engine'
 import { DEFAULT_SAVE_KEY, type DeserializeResult } from '../game/save'
 import { SETTINGS_KEY, SaveController, type ImportOutcome } from '../game/saveController'
 import { buildSnapshot, formatOffline } from '../game/snapshot'
-import type { AdvancementMode, OfflineResult } from '../game/types'
+import type { OfflineResult } from '../game/types'
 import { createBrowserSaveStorage } from '../storage/browserStorage'
 
 const PUBLISH_INTERVAL_MS = 100
@@ -120,39 +120,32 @@ export const useGameStore = defineStore('game', () => {
     const phase = engine.state.phase
     const sourceEnergy = id === 'expansion' ? snapshot.value.visual.energyIntensity : undefined
     const purchased = engine.buyUpgrade(id)
+    if (purchased && id === 'expansion' && saves.autoSaveEnabled && !saves.saveBlocked) {
+      // The purchase already entered 0B. A refresh during the shot should restore that checkpoint.
+      const result = saves.saveNow()
+      if (result.ok) lastSavedAt.value = result.savedAt
+      else saveMessage.value = '自动保存失败：' + result.message
+    }
     publishPhase(phase, sourceEnergy)
     return purchased
   }
 
-  function buyParticle(id: ParticleId): boolean {
+  function unlockParticle(id: ParticleId): boolean {
     const phase = engine.state.phase
-    const purchased = engine.buyParticle(id)
+    const purchased = engine.unlockParticle(id)
     publishPhase(phase)
     return purchased
   }
 
-  function condense(count: 1 | 10): void {
-    engine.condenseManually(count)
+  function condense(count: 1 | 10): boolean {
+    const condensed = engine.condenseManually(count)
     publish()
+    return condensed
   }
 
   function setAutoCondense(enabled: boolean): void {
     engine.setAutoCondense(enabled)
     publish()
-  }
-
-  function setAdvancementMode(mode: AdvancementMode): void {
-    const phase = engine.state.phase
-    saves.setAdvancementMode(mode)
-    advancementMode.value = mode
-    publishPhase(phase)
-  }
-
-  function breakthrough(): void {
-    if (advancementMode.value !== 'manual') return
-    const phase = engine.state.phase
-    engine.breakthrough()
-    publishPhase(phase)
   }
 
   function toggleAutoSave(enabled: boolean): void {
@@ -191,6 +184,21 @@ export const useGameStore = defineStore('game', () => {
     loadError.value = null
     lastSavedAt.value = result.savedAt
     saveMessage.value = '已覆盖原存档并保存当前进度'
+  }
+
+  function resetSave(): boolean {
+    const result = saves.resetSave()
+    if (!result.ok) {
+      saveMessage.value = '重置失败 · ' + result.message
+      return false
+    }
+    loadError.value = null
+    lastSavedAt.value = null
+    offlineSummary.value = null
+    phaseTransition.value = null
+    saveMessage.value = '存档已重置，游戏已从头开始。'
+    publish()
+    return true
   }
 
   function checkImport(text: string): DeserializeResult {
@@ -244,8 +252,8 @@ export const useGameStore = defineStore('game', () => {
 
   return {
     snapshot, phaseTransition, offlineSummary, advancementMode, storagePersistent, loadError, autoSaveEnabled,
-    lastSavedAt, saveMessage, start, stop, buy, buyParticle, condense,
-    setAutoCondense, setAdvancementMode, breakthrough, toggleAutoSave, saveNow, exportSaveJson, exportOriginalSaveText,
-    confirmOverwrite, checkImport, importSave, devInject, devSetPhase, devSetSpeed, devFastForward, devDumpState,
+    lastSavedAt, saveMessage, start, stop, buy, unlockParticle, condense,
+    setAutoCondense, toggleAutoSave, saveNow, exportSaveJson, exportOriginalSaveText,
+    confirmOverwrite, resetSave, checkImport, importSave, devInject, devSetPhase, devSetSpeed, devFastForward, devDumpState,
   }
 })

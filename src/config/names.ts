@@ -9,7 +9,7 @@ const resources = {
 const units = { energy: 'Eₚ', stringModes: 'S', planckTime: 'tₚ' }
 
 // 基本相互作用。已有简写在原名下保留，改名后使用同一个新名称。
-const forces = { gravity: '引力', strongForce: '强核力', weakForce: '弱力' }
+const forces = { gravity: '引力', strongForce: '"这么强力"', weakForce: '"这么弱力"' }
 
 // 升级。和相互作用或阶段共用名称时直接引用。
 const upgrades = {
@@ -64,20 +64,43 @@ const particleGroups = {
 const game = 'Incremental UNI'
 const majorStage = '第 0 阶段'
 const catalog = '基本粒子'
+const generations = ['第一代', '第二代', '第三代']
+const particleMatrix = {
+  standardModel: '标准模型',
+  outside: '标准模型之外',
+  generations,
+  groups: {
+    G1: particles.darkMatter.name,
+    G2: generations[0] + '与' + particles.photon.name,
+    G3: generations[1],
+    G4: generations[2],
+    G5: '其余' + particleGroups.gaugeBosons + '与' + particles.higgs.name,
+  },
+}
 const settlement = majorStage + '结算'
 
 export const NAMES = {
-  game, majorStage, nextStage, settlement, catalog, resources, units, forces, upgrades, stages, observations, particles, particleGroups,
+  game, majorStage, nextStage, settlement, catalog, resources, units, forces, upgrades, stages, observations, particles, particleGroups, particleMatrix,
   strongForceShort: forces.strongForce === '强核力' ? '强力' : forces.strongForce,
   curvatureShort: upgrades.spacetimeCurvature === '时空曲率' ? '曲率' : upgrades.spacetimeCurvature,
   higgsShort: particles.higgs.name === '希格斯粒子' ? '希格斯' : particles.higgs.name,
   expansionStarted: upgrades.expansion === '宇宙膨胀' ? '宇宙开始膨胀' : upgrades.expansion + '开始',
+  skipCinematic: '跳过演出',
   subtitle: (stages['0A'] === '奇点／普朗克时期' ? '从奇点到' : '从' + stages['0A'] + '到') + stages['0D'],
   description: game + '（暂定名）· Phase 0 最小可玩循环原型',
   transitions: {
-    expansion: '领域展开',
+    expansion: '领域展开·无量空处',
     inflation: stages['0C'],
     reheat: stages['0D'] + '开始',
     settlement,
+  },
+  // 实验性章节字幕，供美术对照，正式文案待设计 Owner 确认。
+  experimentalChapters: {
+    phase0: {
+      ordinal: 'CHAPTER 00',
+      title: '宇宙是初生',
+      closing: '第零章 · 完',
+      epilogue: '我是个宇宙，是妈妈生的。',
+    },
   },
 }

@@ -298,17 +298,22 @@ input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .transition-caption {
   position: fixed;
   left: 50%;
-  bottom: max(9%, env(safe-area-inset-bottom));
-  width: max-content;
+  bottom: max(8%, calc(env(safe-area-inset-bottom) + 1rem));
+  width: min(90vw, 27rem);
+  padding: 1rem 0.5rem;
   transform: translateX(-50%);
-  color: #f3ceba;
+  color: #f6e2d7;
   text-align: center;
   pointer-events: none;
   text-shadow: 0 1px 12px #08090e, 0 0 22px #08090e;
-  animation: caption-fade 450ms 620ms ease both;
+  background: radial-gradient(ellipse, #070a14dc, transparent 73%);
+  animation: caption-fade 780ms 620ms ease both;
 }
-.transition-caption span { display: block; font: 0.74rem var(--mono); letter-spacing: 0.12em; }
-.transition-caption strong { display: block; margin-top: 0.29rem; font-size: 1.2rem; letter-spacing: 0.17em; }
+.transition-caption span { display: block; font: 0.72rem var(--mono); letter-spacing: 0.18em; color: #baccf5; }
+.transition-caption strong { display: block; margin-top: 0.38rem; font-size: clamp(1.25rem, 3vw, 1.8rem); letter-spacing: 0.17em; }
+.transition-caption p { margin: 0.46rem 0 0; color: #d9dcec; font-size: 0.79rem; letter-spacing: 0.08em; }
+.transition-caption.director-caption { animation: none; }
+.director-caption strong { font-size: clamp(1.5rem, 3.5vw, 2.6rem); }
 @keyframes caption-fade { from { opacity: 0; } to { opacity: 1; } }
 
 .card {

@@ -1,5 +1,6 @@
 import type { GameConfig } from '../config'
 import type { GameEngine } from './engine'
+import { createInitialState } from './initialState'
 import type { AdvancementMode, OfflineResult } from './types'
 import {
   DEFAULT_SAVE_KEY,
@@ -37,6 +38,8 @@ export type RestoreOutcome =
 export type SaveOutcome =
   | { ok: true; savedAt: number }
   | { ok: false; message: string }
+
+type ResetOutcome = { ok: true } | { ok: false; message: string }
 
 export type ImportOutcome =
   | { ok: true; savedAt: number; persisted: boolean; offline: OfflineResult | null; notice: string | null }
@@ -88,7 +91,6 @@ export class SaveController {
     const settings = this.readSettings()
     this.autoSaveEnabled = settings.autoSave
     this.advancementMode = settings.advancementMode
-    this.engine.setAdvancementMode(this.advancementMode)
     this.lastPersistAt = this.now()
   }
 
@@ -151,6 +153,22 @@ export class SaveController {
     return outcome
   }
 
+  resetSave(): ResetOutcome {
+    const initialState = createInitialState()
+    try {
+      this.storage.removeItem(this.saveKey)
+    } catch {
+      return { ok: false, message: '无法删除当前存档，进度已保留' }
+    }
+    this.engine.loadState(initialState)
+    this.engine.setSpeedMultiplier(1)
+    this.clearRestoreFailure()
+    this.autoSaveErrorMessage = null
+    this.lastSavedAt = null
+    this.lastPersistAt = this.now()
+    return { ok: true }
+  }
+
   /** 读取未恢复成功的原始存档文本（用于覆盖前备份）；不存在或读取失败返回 null。 */
   readOriginalSaveText(): string | null {
     try {
@@ -193,7 +211,6 @@ export class SaveController {
 
   setAdvancementMode(mode: AdvancementMode): void {
     this.advancementMode = mode
-    this.engine.setAdvancementMode(mode)
     this.writeSettings()
   }
 
@@ -240,7 +257,7 @@ export class SaveController {
   private applyLoadedSave(result: Extract<DeserializeResult, { ok: true }>) {
     this.engine.loadState(result.state)
     const offline = result.migrated ? null : this.engine.settleOffline((this.now() - result.savedAt) / 1000)
-    const completed = this.engine.completeIfAutomatic()
+    const completed = this.engine.completeReheat()
     const notice = [result.notice, completed ? '已补结算第 0 阶段。' : null].filter(Boolean).join(' ') || null
     return { offline, notice }
   }

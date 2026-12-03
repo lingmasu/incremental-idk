@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { getCurrentParticleGroup } from '../src/game/stages'
 import { GameEngine } from '../src/game/engine'
 import {
   DEFAULT_SAVE_KEY,
@@ -71,6 +72,67 @@ function makeSampleState() {
   engine.state.stats.playTimeSeconds = 987.5
   return engine.state
 }
+
+describe('重置存档', () => {
+  it.each([true, false])('清空当前槽并从 0A 开始，保留设置（自动保存 %s）', autoSave => {
+    const saveKey = DEFAULT_SAVE_KEY + '.dev'
+    const settingsKey = SETTINGS_KEY + '.dev'
+    const run = createHarness({ saveKey, settingsKey })
+    run.controller.setAutoSave(autoSave)
+    run.controller.setAdvancementMode('manual')
+    run.engine.loadState(makeSampleState())
+    run.engine.setSpeedMultiplier(25)
+    expect(run.controller.saveNow().ok).toBe(true)
+    run.storage.setItem(DEFAULT_SAVE_KEY, '正式存档')
+    const settings = run.storage.getItem(settingsKey)
+    run.advance(AUTO_SAVE_INTERVAL_MS)
+
+    expect(run.controller.resetSave()).toEqual({ ok: true })
+    expect(run.engine.state).toEqual(new GameEngine(config).state)
+    expect(run.engine.getSpeedMultiplier()).toBe(1)
+    expect(run.controller.lastSavedAt).toBeNull()
+    expect(run.storage.getItem(saveKey)).toBeNull()
+    expect(run.storage.getItem(DEFAULT_SAVE_KEY)).toBe('正式存档')
+    expect(run.storage.getItem(settingsKey)).toBe(settings)
+    expect(run.controller.tickAutoSave()).toBe(false)
+    const reopened = createHarness({ storage: run.storage, saveKey, settingsKey })
+    expect(reopened.controller.restore()).toEqual({ status: 'empty' })
+    expect(reopened.controller.autoSaveEnabled).toBe(autoSave)
+    expect(reopened.controller.advancementMode).toBe('manual')
+    run.advance(AUTO_SAVE_INTERVAL_MS)
+    expect(run.controller.tickAutoSave()).toBe(autoSave)
+  })
+
+  it('允许玩家重置损坏的存档并恢复自动保存', () => {
+    const run = createHarness()
+    run.storage.setItem(DEFAULT_SAVE_KEY, '损坏的存档')
+    expect(run.controller.restore().status).toBe('failed')
+    expect(run.controller.resetSave().ok).toBe(true)
+    expect(run.controller.saveBlocked).toBe(false)
+    run.advance(AUTO_SAVE_INTERVAL_MS)
+    expect(run.controller.tickAutoSave()).toBe(true)
+  })
+
+  it('删除失败时保留内存进度和原存档', () => {
+    const storage = createMemoryStorage()
+    const run = createHarness({
+      storage: {
+        ...storage,
+        removeItem() { throw new Error('Cannot remove key') },
+      },
+    })
+    const progress = makeSampleState()
+    run.engine.loadState(progress)
+    expect(run.controller.saveNow().ok).toBe(true)
+    const original = storage.getItem(DEFAULT_SAVE_KEY)
+    const lastSavedAt = run.controller.lastSavedAt
+
+    expect(run.controller.resetSave().ok).toBe(false)
+    expect(run.engine.state).toBe(progress)
+    expect(storage.getItem(DEFAULT_SAVE_KEY)).toBe(original)
+    expect(run.controller.lastSavedAt).toBe(lastSavedAt)
+  })
+})
 
 describe('存档序列化', () => {
   it('大数往返一致，保留真实进度而省略派生状态', () => {
@@ -398,24 +460,28 @@ describe('存档版本兼容', () => {
     expect(harness.storage.getItem(DEFAULT_SAVE_KEY)).toBe(raw)
   })
 
-  it('校正等级、再加热进度、已解锁库存及不合法的首粒子', () => {
+  it('校正等级和已解锁库存，兼容乱序 v3 存档且保留后续组库存', () => {
     const engine = new GameEngine(config)
     engine.setDevPhase('0D')
-    const save = serializeGameState(engine.state, 1)
+    const save = { ...serializeGameState(engine.state, 1), firstParticle: 'photon' }
     save.upgradeLevels.spacetimeCurvature = 2
     save.upgradeLevels.inflation = 99
     save.reheatProgress = '2'
     save.autoCondense = true
-    save.firstParticle = 'photon'
     save.unlockedParticles.electron = true
     save.particles.electron = '3'
+    save.unlockedParticles.higgs = true
+    save.particles.higgs = '3456.25'
     const result = deserializeSave(save, config)
     expect(result).toMatchObject({ ok: true, notice: '存档数据已校正。' })
     if (!result.ok) return
     expect(result.state.upgradeLevels).toEqual({ gravity: 1, spacetimeCurvature: 8, inflation: 3 })
     expect(result.state.reheatProgress.eq(1)).toBe(true)
     expect(result.state.particles.electron.eq(1000)).toBe(true)
-    expect(result.state.firstParticle).toBeNull()
+    expect(result.state.particles.higgs.eq('3456.25')).toBe(true)
+    expect(result.state.unlockedParticles.higgs).toBe(true)
+    expect(getCurrentParticleGroup(result.state)?.id).toBe('G1')
+    expect(result.state).not.toHaveProperty('firstParticle')
     expect(result.state.autoCondense).toBe(false)
   })
 
@@ -476,7 +542,7 @@ describe('离线结算与大阶段推进偏好', () => {
     expect(target.engine.state.autoCondense).toBe(true)
   })
 
-  it.each(['auto', 'manual'] as const)('载入已达标 0D 遵守 %s 设置，完成档重载保留第 1 阶段产出', mode => {
+  it.each(['auto', 'manual'] as const)('载入已达标 0D 自动结算并保留 %s 偏好，完成档重载保留产出', mode => {
     const origin = createHarness()
     origin.controller.setAdvancementMode(mode)
     origin.engine.setDevPhase('0D')
@@ -489,12 +555,6 @@ describe('离线结算与大阶段推进偏好', () => {
     const outcome = restored.controller.restore()
     expect(outcome).toMatchObject({ status: 'restored', offline: { seconds: 10 } })
     expect(restored.controller.advancementMode).toBe(mode)
-    if (mode === 'manual') {
-      expect(restored.engine.state.phase).toBe('0D')
-      expect(restored.engine.state.resources.energy.eq('1.2e12')).toBe(true)
-      expect(restored.engine.state.resources.stringModes.eq(4)).toBe(true)
-      expect(restored.engine.breakthrough()).toBe(true)
-    }
     expect(restored.engine.state.phase).toBe('complete')
     expect(restored.engine.state.resources.energy.eq(0)).toBe(true)
     restored.engine.simulate(2)
@@ -502,8 +562,26 @@ describe('离线结算与大阶段推进偏好', () => {
     restored.advance(1000)
     restored.controller.restore()
     expect(restored.engine.state.resources.energy.eq('3.06e11')).toBe(true)
-    expect(restored.engine.state.particles.darkMatter.eq(1000)).toBe(true)
-    expect(restored.engine.state.firstParticle).toBe('photon')
+    expect(restored.engine.state.particles.darkMatter.eq(1500)).toBe(true)
+  })
+
+  it('重复载入同一旧 0D 记录会从同一保存时间重新结算，后组已解锁也产出', () => {
+    const origin = createHarness()
+    origin.engine.setDevPhase('0D')
+    origin.engine.state.unlockedParticles.photon = true
+    origin.engine.state.particles.photon = D(1500)
+    origin.controller.saveNow()
+    const restored = createHarness({ storage: origin.storage })
+    restored.advance(20_000)
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const outcome = restored.controller.restore()
+      expect(outcome.status).toBe('restored')
+      if (outcome.status !== 'restored') throw Error('expected restore')
+      expect(outcome.offline?.particlesGained.eq(1000)).toBe(true)
+      expect(restored.engine.state.particles.photon.eq(2500)).toBe(true)
+      expect(restored.engine.state.phase).toBe('0D')
+      expect(getCurrentParticleGroup(restored.engine.state)?.id).toBe('G1')
+    }
   })
 })
 

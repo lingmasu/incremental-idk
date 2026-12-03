@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#03050d" />
+    <title>0A → 0B · Sol 终修版</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="./preview.css" />
+  </head>
+  <body>
+    <main id="stage" aria-label="0A 到 0B 三维演出">
+      <canvas id="film" aria-hidden="true"></canvas>
+      <p id="error" role="status" hidden>无法显示实时演出。请启用 WebGL，或观看本地录屏。</p>
+    </main>
+    <header><span>0A → 0B</span><span>Sol 终修版</span><a href="../">DeepSeek 对照</a></header>
+    <footer aria-label="播放控制">
+      <div id="phase"></div>
+      <div class="transport">
+        <button id="replay" type="button">重播</button>
+        <button id="play" type="button">播放</button>
+        <input id="seek" type="range" min="0" step="0.01" value="0" aria-label="时间码" />
+        <output id="time" for="seek"></output>
+        <select id="quality" aria-label="画质">
+          <option value="high">高清</option>
+          <option value="low">省资源</option>
+        </select>
+        <label><input id="calm" type="checkbox" />减少动态</label>
+      </div>
+    </footer>
+    <script type="module" src="../src/sol/main.ts"></script>
+  </body>
+</html>

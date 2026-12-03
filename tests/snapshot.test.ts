@@ -74,15 +74,15 @@ describe('新版只读界面快照', () => {
     expect(view(engine).particles).toHaveLength(18)
     expect(view(engine).universe.time).toBe('10⁻³² 秒')
     fillParticleBatches(engine)
-    expect(view(engine).stage.breakthroughReady).toBe(true)
-    engine.breakthrough()
-    expect(view(engine).settlement).toMatchObject({ first: '光子', total: '18,000' })
+    expect(view(engine).currentParticleGroup).toBeUndefined()
+    engine.completeReheat()
+    expect(view(engine).settlement).toMatchObject({ first: 'G1 · 暗物质', total: '18,000' })
     expect(view(engine).particles.every(particle => !particle.canBuy)).toBe(true)
   })
 
-  it('离线摘要清楚显示能量与弦模变化', () => {
-    expect(formatOffline({ seconds: 3602, energyGained: D(3602), stringsLost: D(9.5) })).toEqual({
-      duration: '1 小时 0 分 2 秒', energy: '3,602', stringsLost: '9.5',
+  it('离线摘要清楚显示能量、弦模和粒子变化', () => {
+    expect(formatOffline({ seconds: 3602, energyGained: D(3602), stringsLost: D(9.5), particlesGained: D(500) })).toEqual({
+      duration: '1 小时 0 分 2 秒', energy: '3,602', stringsLost: '9.5', particles: '500',
     })
   })
 })

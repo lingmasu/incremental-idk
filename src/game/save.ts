@@ -1,5 +1,5 @@
 import { NAMES } from '../config/names'
-import { PARTICLES, PHASES, isStarterParticle, type GameConfig, type Phase } from '../config'
+import { PARTICLES, PHASES, type GameConfig, type Phase } from '../config'
 import { D, isDecimalText, type Decimal } from '../utils/bigNumber'
 import { createInitialState } from './initialState'
 import { countCompletedParticles } from './stages'
@@ -36,7 +36,6 @@ export interface SavedGame {
   upgradeLevels: GameState['upgradeLevels']
   particles: Record<string, string>
   unlockedParticles: GameState['unlockedParticles']
-  firstParticle: GameState['firstParticle']
   autoCondense: boolean
   reheatProgress: string
   stats: GameState['stats']
@@ -118,7 +117,6 @@ export function serializeGameState(state: GameState, savedAt: number): SavedGame
     upgradeLevels: { ...state.upgradeLevels },
     particles: Object.fromEntries(PARTICLES.map(({ id }) => [id, state.particles[id].toString()])),
     unlockedParticles: { ...state.unlockedParticles },
-    firstParticle: state.firstParticle,
     autoCondense: state.autoCondense,
     reheatProgress: state.reheatProgress.toString(),
     stats: { ...state.stats },
@@ -199,10 +197,7 @@ export function deserializeSave(raw: unknown, config: GameConfig): DeserializeRe
     state.unlockedParticles[id] = unlocked
     hasParticles ||= normalized.gt(0)
   }
-  if (data.firstParticle !== null) {
-    if (isStarterParticle(data.firstParticle) && state.unlockedParticles[data.firstParticle]) state.firstParticle = data.firstParticle
-    else corrected = true
-  }
+  // v3 存档可含旧版首颗粒子记录，当前结算只使用解锁状态和库存。
 
   if (typeof data.autoCondense !== 'boolean') return invalid('自动凝聚设置非法')
   if (typeof data.reheatProgress !== 'string' || !isDecimalText(data.reheatProgress)) return invalid(NAMES.stages['0D'] + '进度非法')

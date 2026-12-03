@@ -11,5 +11,4 @@ export function fillParticleBatches(engine: GameEngine): void {
     engine.state.unlockedParticles[id] = true
     engine.state.particles[id] = D(engine.config.balance.particleBatch)
   }
-  engine.state.firstParticle = 'photon'
 }

@@ -1,4 +1,4 @@
-import type { GameConfig } from '../config'
+import type { GameConfig, ParticleId } from '../config'
 import { INFLATION_SCALE_EXPONENTS } from '../config/upgrades'
 import { D, pow, type Decimal } from '../utils/bigNumber'
 import type { GameState } from './types'
@@ -12,9 +12,20 @@ export function computeCosmicScale(state: GameState): Decimal {
   return D('1e' + exponent)
 }
 
-export function computeDarkMatterMultiplier(state: GameState, { balance }: GameConfig): Decimal {
-  const batches = state.particles.darkMatter.div(balance.particleBatch).floor().min(balance.darkMatterBonusMaxBatches)
-  return D(1).add(batches.mul(balance.darkMatterBonusPerBatch))
+export function computeDarkMatterMultiplier(state: GameState, config: GameConfig): Decimal {
+  const tier = computeParticleTier(state, config, 'darkMatter')
+  return D(1).add(D(tier).mul(config.balance.darkMatterBonusPerBatch))
+}
+
+export function computeParticleRate(state: GameState, config: GameConfig, energyRate = computeEnergyRate(state, config)): Decimal {
+  const { particleEnergyPerBatch, particleBatch } = config.balance
+  return state.phase === '0D' ? energyRate.div(particleEnergyPerBatch).mul(particleBatch) : D(0)
+}
+
+export function computeParticleTier(state: GameState, { balance }: GameConfig, id: ParticleId): number {
+  if (!state.unlockedParticles[id]) return 0
+  const cap = id === 'darkMatter' ? balance.darkMatterBonusMaxBatches : balance.particleEffectMaxTiers
+  return state.particles[id].div(balance.particleBatch).floor().min(cap).toNumber()
 }
 
 export function computeEnergyRate(state: GameState, config: GameConfig): Decimal {

@@ -7,7 +7,7 @@ const props = defineProps<{
   message: string | null
   loadError: string | null
   persistentStorage: boolean
-  pendingAction?: 'import' | 'overwrite'
+  pendingAction?: 'import' | 'overwrite' | 'reset'
 }>()
 
 const emit = defineEmits<{
@@ -17,11 +17,18 @@ const emit = defineEmits<{
   (event: 'import', text: string): void
   (event: 'backup-original'): void
   (event: 'request-overwrite'): void
+  (event: 'request-reset'): void
   (event: 'confirm-action'): void
   (event: 'cancel-action'): void
 }>()
 
 const fileInput = ref<HTMLInputElement | null>(null)
+
+const confirmation = {
+  import: { message: '导入存档会覆盖当前进度。', action: '确认导入' },
+  overwrite: { message: '将用当前进度覆盖无法恢复的原存档。', action: '确认覆盖' },
+  reset: { message: '重置会永久清除当前存档和游戏进度。游戏将从 0A 重新开始，设置会保留。', action: '确认重置' },
+}
 
 const lastSavedText = computed(() => {
   if (props.lastSavedAt === null) return '尚未保存到本地'
@@ -62,6 +69,7 @@ async function onFileChange(event: Event): Promise<void> {
       </button>
       <button type="button" class="save-button" @click="emit('export')">导出存档</button>
       <button type="button" class="save-button" @click="openFilePicker">导入存档</button>
+      <button type="button" class="save-button save-button-warn" @click="emit('request-reset')">重置存档</button>
       <input
         ref="fileInput"
         class="save-file-input"
@@ -94,11 +102,11 @@ async function onFileChange(event: Event): Promise<void> {
 
     <section v-if="pendingAction" class="card" aria-labelledby="save-confirmation-heading">
       <p id="save-confirmation-heading" class="save-status" role="status">
-        {{ pendingAction === 'import' ? '导入存档会覆盖当前进度。' : '将用当前进度覆盖无法恢复的原存档。' }}
+        {{ confirmation[pendingAction].message }}
       </p>
       <div class="save-actions">
         <button type="button" class="save-button save-button-warn" @click="emit('confirm-action')">
-          {{ pendingAction === 'import' ? '确认导入' : '确认覆盖' }}
+          {{ confirmation[pendingAction].action }}
         </button>
         <button type="button" class="save-button" @click="emit('cancel-action')">取消</button>
       </div>

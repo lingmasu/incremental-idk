@@ -1,125 +1,108 @@
 import { describe, expect, it } from 'vitest'
-import { PARTICLES } from '../src/config'
+import { PARTICLES, PARTICLE_GROUPS } from '../src/config'
 import { GameEngine } from '../src/game/engine'
-import { computeDarkMatterMultiplier, computeUniverseTime } from '../src/game/production'
-import { getStarterLevels, getTotalParticles, isBreakthroughReady } from '../src/game/stages'
+import { computeDarkMatterMultiplier, computeParticleTier, computeUniverseTime } from '../src/game/production'
+import { getCurrentParticleGroup, getStarterLevels, getTotalParticles } from '../src/game/stages'
 import { D } from '../src/utils/bigNumber'
 import { makeTestConfig } from './fixtures'
 
 const create = () => new GameEngine(makeTestConfig())
 
-describe('子阶段与大阶段推进', () => {
-  it('手动模式仍会在进度到 100% 后转入 0D，只在边界清零并结算剩余帧', () => {
-    const engine = create()
-    engine.setAdvancementMode('manual')
-    engine.setDevPhase('0C')
-    engine.injectResource('energy', '1e12')
-    engine.injectResource('stringModes', '18')
-    engine.simulate(18_001)
-    expect(engine.state.phase).toBe('0D')
-    expect(computeUniverseTime(engine.state, engine.config).eq('1e-32')).toBe(true)
-    expect(engine.state.reheatProgress.eq(1)).toBe(true)
-    expect(engine.state.resources.energy.eq('1e11')).toBe(true)
-    expect(engine.state.resources.stringModes.eq(18)).toBe(true)
-    expect(engine.state.autoCondense).toBe(false)
-    engine.simulate(1)
-    expect(engine.state.resources.energy.eq('2e11')).toBe(true)
-  })
-
-  it('0C 到 0D 转移时关闭自动凝聚，能量充足也不能绕过首次购买的弦模门槛', () => {
+describe('再加热阶段', () => {
+  it('在 0C 边界清零并结算剩余帧，进入 0D 后只开放手动凝聚', () => {
     const engine = create()
     engine.setDevPhase('0C')
     engine.setAutoCondense(true)
     engine.state.reheatProgress = D(1)
-    engine.simulate(5)
+    engine.simulate(1)
     expect(engine.state.phase).toBe('0D')
+    expect(computeUniverseTime(engine.state, engine.config).eq('1e-32')).toBe(true)
+    expect(engine.state.reheatProgress.eq(1)).toBe(true)
+    expect(engine.state.resources.energy.eq('1e11')).toBe(true)
     expect(engine.state.resources.stringModes.eq(0)).toBe(true)
-    expect(engine.condenseManually(1)).toBe(false)
     engine.setAutoCondense(true)
     expect(engine.state.autoCondense).toBe(false)
-    expect(engine.buyParticle('photon')).toBe(false)
-    engine.simulate(0.1)
+    expect(engine.condenseManually(10)).toBe(true)
+    expect(engine.state.resources.energy.eq('99999999900')).toBe(true)
+    expect(engine.state.resources.stringModes.eq(10)).toBe(true)
+  })
+
+  it('组序和双资源门槛失败均不扣费，成功后固定首批且禁止重复解锁', () => {
+    const engine = create()
+    engine.setDevPhase('0D')
+    engine.simulate(1)
+    expect(engine.condenseManually(1)).toBe(true)
     const energy = engine.state.resources.energy
-    expect(engine.getParticleQuote('photon').missingEnergy.eq(0)).toBe(true)
-    expect(engine.getParticleQuote('photon').missingStrings.eq(1)).toBe(true)
-    expect(engine.buyParticle('photon')).toBe(false)
+    expect(engine.unlockParticle('darkMatter')).toBe(false)
     expect(engine.state.resources.energy.eq(energy)).toBe(true)
+    expect(engine.state.resources.stringModes.eq(1)).toBe(true)
+    engine.simulate(20)
+    expect(engine.unlockParticle('photon')).toBe(false)
+    expect(engine.unlockParticle('unknown' as never)).toBe(false)
+    expect(engine.unlockParticle('darkMatter')).toBe(true)
+    expect(engine.state.particles.darkMatter.eq(1000)).toBe(true)
+    const charged = engine.state.resources.energy
+    expect(engine.unlockParticle('darkMatter')).toBe(false)
+    expect(engine.unlockParticle('photon')).toBe(false)
+    expect(engine.state.resources.energy.eq(charged)).toBe(true)
     expect(engine.state.resources.stringModes.eq(0)).toBe(true)
-    expect(engine.state.particles.photon.eq(0)).toBe(true)
-    expect(engine.state.unlockedParticles.photon).toBe(false)
-    expect(engine.state.firstParticle).toBeNull()
   })
 
-  it('首次购买耗尽弦模后，重复购买仍只消耗既定能量', () => {
+  it('严格按组顺序，允许每组倒序解锁，达标即一次结算', () => {
     const engine = create()
     engine.setDevPhase('0D')
-    engine.injectResource('energy', '2.5e12')
-    engine.injectResource('stringModes', 1)
-    expect(engine.buyParticle('photon')).toBe(true)
-    expect(engine.state.resources.energy.eq('2e12')).toBe(true)
-    expect(engine.state.resources.stringModes.eq(0)).toBe(true)
-    expect(engine.buyParticle('photon')).toBe(true)
-    expect(engine.state.resources.energy.eq(0)).toBe(true)
-    expect(engine.state.particles.photon.eq(2000)).toBe(true)
-  })
-
-  it.each(['auto', 'manual'] as const)('%s 购买全部 18 种，重复购买、库存、首个有效粒子与幂等结算', mode => {
-    const engine = create()
-    engine.setDevPhase('0D')
-    engine.setAdvancementMode(mode)
     engine.injectResource('energy', '1e14')
-    engine.injectResource('stringModes', '25')
-    expect(engine.breakthrough()).toBe(false)
-    expect(engine.buyParticle('charm')).toBe(true)
-    expect(engine.state.firstParticle).toBeNull()
-    expect(engine.buyParticle('photon')).toBe(true)
-    expect(engine.state.firstParticle).toBe('photon')
-    const beforeRepeat = engine.state.resources.energy
-    expect(engine.buyParticle('photon')).toBe(true)
-    expect(beforeRepeat.sub(engine.state.resources.energy).eq('2e12')).toBe(true)
-    expect(engine.state.resources.stringModes.eq(23)).toBe(true)
-    for (const { id } of PARTICLES.filter(({ id }) => id !== 'charm' && id !== 'photon')) {
-      const cost = engine.state.resources.energy
-      const strings = engine.state.resources.stringModes
-      expect(engine.getParticleQuote(id).energy.eq('5e11')).toBe(true)
-      expect(engine.buyParticle(id)).toBe(true)
-      expect(engine.state.particles[id].eq(1000)).toBe(true)
-      expect(engine.state.unlockedParticles[id]).toBe(true)
-      if (engine.state.phase === '0D') {
-        expect(cost.sub(engine.state.resources.energy).eq('5e11')).toBe(true)
-        expect(strings.sub(engine.state.resources.stringModes).eq(1)).toBe(true)
+    engine.condenseManually(10)
+    engine.condenseManually(10)
+    for (const [index, group] of PARTICLE_GROUPS.entries()) {
+      expect(getCurrentParticleGroup(engine.state)?.id).toBe(group.id)
+      const later = PARTICLE_GROUPS[index + 1]?.particles[0]
+      if (later) expect(engine.unlockParticle(later)).toBe(false)
+      for (const id of [...group.particles].reverse()) {
+        const energy = engine.state.resources.energy
+        const strings = engine.state.resources.stringModes
+        expect(engine.unlockParticle(id)).toBe(true)
+        expect(engine.state.particles[id].eq(1000)).toBe(true)
+        if (engine.state.phase === '0D') {
+          expect(energy.sub(engine.state.resources.energy).eq(group.price)).toBe(true)
+          expect(strings.sub(engine.state.resources.stringModes).eq(1)).toBe(true)
+        }
       }
-    }
-    if (mode === 'manual') {
-      expect(isBreakthroughReady(engine.state, engine.config)).toBe(true)
-      expect(engine.state.phase).toBe('0D')
-      const energy = engine.state.resources.energy
-      engine.simulate(1)
-      expect(engine.state.resources.energy.gt(energy)).toBe(true)
-      expect(engine.buyParticle('electron')).toBe(true)
-      expect(engine.breakthrough()).toBe(true)
     }
     expect(engine.state.phase).toBe('complete')
     expect(engine.state.resources.energy.eq(0)).toBe(true)
     expect(engine.state.resources.stringModes.eq(0)).toBe(true)
-    expect(getStarterLevels(engine.state)).toEqual({ photon: 2, electron: 1, up: 1, down: 1 })
-    expect(getTotalParticles(engine.state).eq(mode === 'manual' ? 20_000 : 19_000)).toBe(true)
-    expect(engine.buyParticle('photon')).toBe(false)
-    const duration = engine.state.stats.playTimeSeconds
+    expect(getStarterLevels(engine.state)).toEqual({ photon: 1, electron: 1, up: 1, down: 1 })
+    expect(getTotalParticles(engine.state).eq(PARTICLES.length * 1000)).toBe(true)
     engine.simulate(1)
-    expect(engine.breakthrough()).toBe(false)
+    expect(engine.completeReheat()).toBe(false)
     expect(engine.state.resources.energy.eq('1.02e11')).toBe(true)
-    expect(engine.state.stats.playTimeSeconds).toBe(duration)
+    expect(engine.state.particles.darkMatter.eq(1000)).toBe(true)
   })
 
-  it('暗物质按完整批数取整，库存加成上限 20%，0D 采用表列基础产能', () => {
-    const engine = create()
-    engine.setDevPhase('0D')
-    engine.state.particles.darkMatter = D(1999)
-    expect(computeDarkMatterMultiplier(engine.state, engine.config).eq('1.02')).toBe(true)
-    engine.state.particles.darkMatter = D('1e400')
-    expect(computeDarkMatterMultiplier(engine.state, engine.config).eq('1.2')).toBe(true)
-    expect(engine.getEnergyRate().eq('1e11')).toBe(true)
+  it('产量从下一帧开始，在线与离线跨暗物质档位一致，无自动解锁或额外扣费', () => {
+    const online = create()
+    online.setDevPhase('0D')
+    online.simulate(3)
+    online.condenseManually(1)
+    online.unlockParticle('darkMatter')
+    const offline = create()
+    offline.loadState({ ...online.state, resources: { ...online.state.resources }, particles: { ...online.state.particles } })
+    online.simulate(210)
+    const result = offline.settleOffline(210)!
+    expect(result.particlesGained.eq(10500)).toBe(true)
+    expect(result.energyGained.eq('2.1e13')).toBe(true)
+    expect(online.state.resources.energy.eq(offline.state.resources.energy)).toBe(true)
+    expect(online.state.resources.stringModes.eq(0)).toBe(true)
+    expect(online.state.particles.darkMatter.eq(offline.state.particles.darkMatter)).toBe(true)
+    expect(online.state.particles.photon.eq(0)).toBe(true)
+    expect(offline.state.phase).toBe('0D')
+    expect(computeDarkMatterMultiplier(online.state, online.config).eq('1.2')).toBe(true)
+    expect(online.getEnergyRate().eq('1e11')).toBe(true)
+    expect(computeParticleTier(online.state, online.config, 'darkMatter')).toBe(10)
+    online.state.unlockedParticles.charm = true
+    online.state.particles.charm = D(5999)
+    expect(computeParticleTier(online.state, online.config, 'charm')).toBe(5)
   })
 
   it('开发者跳转拒绝未知阶段及伪造完成态', () => {

@@ -22,9 +22,18 @@ export const PARTICLES = [
 ] as const
 
 export type ParticleId = (typeof PARTICLES)[number]['id']
+export const PARTICLE_GROUPS = [
+  { id: 'G1', price: '2e11', particles: ['darkMatter'] },
+  { id: 'G2', price: '4e11', particles: ['up', 'down', 'electron', 'electronNeutrino', 'photon'] },
+  { id: 'G3', price: '6e11', particles: ['charm', 'strange', 'muon', 'muonNeutrino'] },
+  { id: 'G4', price: '7e11', particles: ['top', 'bottom', 'tau', 'tauNeutrino'] },
+  { id: 'G5', price: '8e11', particles: ['gluon', 'W', 'Z', 'higgs'] },
+] as const satisfies readonly { id: string; price: string; particles: readonly ParticleId[] }[]
+
+// 第 1 阶段效果参数。第 0 阶段预览档位，后续生产链消费这些参数。
+export const RESONANCE_PARTICLES: ReadonlySet<ParticleId> = new Set([
+  'charm', 'strange', 'top', 'bottom', 'electronNeutrino', 'muon', 'muonNeutrino', 'tau', 'tauNeutrino', 'Z',
+])
+
 export const STARTER_PARTICLES = ['photon', 'electron', 'up', 'down'] as const
 export type StarterParticle = (typeof STARTER_PARTICLES)[number]
-
-export function isStarterParticle(value: unknown): value is StarterParticle {
-  return STARTER_PARTICLES.some(id => id === value)
-}

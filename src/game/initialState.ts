@@ -9,7 +9,6 @@ export function createInitialState(): GameState {
     upgradeLevels: { gravity: 0, spacetimeCurvature: 0, inflation: 0 },
     particles: Object.fromEntries(PARTICLES.map(({ id }) => [id, D(0)])) as Record<ParticleId, Decimal>,
     unlockedParticles: Object.fromEntries(PARTICLES.map(({ id }) => [id, false])) as Record<ParticleId, boolean>,
-    firstParticle: null,
     autoCondense: false,
     reheatProgress: D(0),
     stats: { playTimeSeconds: 0 },

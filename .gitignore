@@ -11,6 +11,8 @@ node_modules
 dist
 dist-ssr
 *.local
+/.verify/
+/stage0-preview/.review/
 
 # Editor directories and files
 .vscode/*

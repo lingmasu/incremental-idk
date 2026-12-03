@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>0A → 0B · 宇宙初始空间展开（演出候选）</title>
+    <style>
+      :root { color-scheme: dark; }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+      body {
+        font-family: -apple-system, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+        color: #cfe6ff;
+      }
+      #stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+      #vignette {
+        position: fixed; inset: 0; pointer-events: none;
+        background: radial-gradient(ellipse at 50% 46%, rgba(0,0,0,0) 42%, rgba(0,0,0,0.55) 100%);
+        mix-blend-mode: multiply;
+      }
+      #fade { position: fixed; inset: 0; background: #000; pointer-events: none; opacity: 1; transition: none; }
+      #phase {
+        position: fixed; left: 50%; bottom: 86px; transform: translateX(-50%);
+        font-size: 13px; letter-spacing: 0.32em; color: #9fc6e8; opacity: 0.0;
+        text-shadow: 0 0 18px rgba(80,170,255,0.35);
+        transition: opacity 0.6s ease; pointer-events: none; white-space: nowrap;
+      }
+      #bar {
+        position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%);
+        display: flex; align-items: center; gap: 12px;
+        padding: 8px 14px; border-radius: 999px;
+        background: rgba(10, 18, 30, 0.66); border: 1px solid rgba(120, 180, 255, 0.16);
+        backdrop-filter: blur(8px); font-size: 12px; user-select: none;
+      }
+      #bar button {
+        background: rgba(40, 90, 150, 0.35); color: #cfe6ff; border: 1px solid rgba(120,180,255,0.28);
+        border-radius: 999px; padding: 5px 12px; font-size: 12px; cursor: pointer;
+        transition: background 0.2s ease;
+      }
+      #bar button:hover { background: rgba(60, 130, 210, 0.5); }
+      #bar label { display: flex; align-items: center; gap: 6px; cursor: pointer; opacity: 0.85; }
+      #scrub { width: 200px; accent-color: #5ad7ff; }
+      #time { font-variant-numeric: tabular-nums; opacity: 0.8; min-width: 84px; }
+      #fps { font-variant-numeric: tabular-nums; opacity: 0.45; }
+      #brand {
+        position: fixed; left: 18px; top: 16px; font-size: 11px; letter-spacing: 0.28em;
+        color: rgba(160, 200, 240, 0.5); pointer-events: none;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="stage"></canvas>
+    <div id="vignette"></div>
+    <div id="fade"></div>
+    <div id="brand">万象有灵 · 第 0 阶段 · 0A → 0B 演出候选</div>
+    <div id="phase">0A · 奇点／普朗克时期</div>
+    <div id="bar">
+      <button id="replay">重播</button>
+      <button id="toggle">暂停</button>
+      <label><input id="loop" type="checkbox" checked />循环</label>
+      <input id="scrub" type="range" min="0" max="9" step="0.01" value="0" />
+      <span id="time">0.00 / 9.00s</span>
+      <span id="fps">– FPS</span>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
