@@ -58,6 +58,17 @@ describe('咒术版快照适配', () => {
     expect(view(engine).visual.energyIntensity).toBe(1)
   })
 
+  it('从真实余额计算有界的卡片充能，充满后仍由引力前置控制购买', () => {
+    const engine = create()
+    engine.state.energy = D('2.5')
+    expect(view(engine).upgrades[0]).toMatchObject({ id: 'gravity', canBuy: false, charge: .5 })
+    expect(view(engine).manual.expansion).toMatchObject({ canBuy: false, charge: .05 })
+    engine.state.energy = D('1e1e400')
+    expect(view(engine).manual.expansion).toMatchObject({ canBuy: false, charge: 1 })
+    expect(engine.buyGravity()).toBe(true)
+    expect(view(engine).manual.expansion).toMatchObject({ canBuy: true, charge: 1 })
+  })
+
   it('分开显示已解锁和达标库存，暗物质加成为连续值', () => {
     const engine = create()
     engine.setPhase('0D')

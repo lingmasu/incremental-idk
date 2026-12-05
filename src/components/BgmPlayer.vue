@@ -97,19 +97,29 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div ref="root" class="bgm-bar">
+  <div ref="root" class="card bgm-bar">
     <audio ref="audio" :src="bgmSrc" loop preload="auto"></audio>
-    <button
-      type="button"
-      class="bgm-toggle"
-      :aria-label="playing ? '暂停背景音乐' : '播放背景音乐'"
-      @click="toggle"
-    >
-      {{ playing ? '暂停' : '播放' }}
-    </button>
+    <div class="bgm-top">
+      <div class="bgm-status">
+        <i class="bgm-dot" :class="{ 'is-playing': playing }" aria-hidden="true"></i>
+        <span class="bgm-title">宇宙背景音</span>
+        <span class="bgm-hint">{{ hint }}</span>
+      </div>
+      <button
+        type="button"
+        class="chrome-button"
+        :class="{ 'is-primary-btn': playing }"
+        :aria-label="playing ? '暂停背景音乐' : '播放背景音乐'"
+        @click="toggle"
+      >
+        {{ playing ? '暂停' : '播放' }}
+      </button>
+    </div>
+
     <label class="bgm-volume">
       <span class="bgm-volume-label">音量</span>
       <input
+        class="obs-range"
         type="range"
         min="0"
         max="100"
@@ -120,61 +130,70 @@ onUnmounted(() => {
       />
       <span class="bgm-volume-value">{{ volumePercent }}%</span>
     </label>
-    <p class="bgm-hint muted">{{ hint }}</p>
   </div>
 </template>
 
 <style scoped>
 .bgm-bar {
   display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.bgm-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.bgm-status {
+  display: flex;
+  align-items: center;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 0.6rem 0.85rem;
-  padding: 0.55rem 0.8rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: rgba(110, 168, 255, 0.06);
+  gap: 7px;
+  min-width: 0;
 }
 
-.bgm-toggle {
-  min-width: 4.2rem;
-  padding: 0.32rem 0.7rem;
-  border-radius: var(--radius-sm);
-  border: 1px solid rgba(110, 168, 255, 0.35);
-  background: rgba(110, 168, 255, 0.14);
-  font-size: 0.8rem;
-  cursor: pointer;
-  transition:
-    border-color 0.15s ease,
-    background 0.15s ease;
+.bgm-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--obs-text-dim);
+  flex: none;
+  transition: background 200ms ease, box-shadow 200ms ease;
 }
 
-.bgm-toggle:hover {
-  border-color: rgba(110, 168, 255, 0.6);
-  background: rgba(110, 168, 255, 0.22);
+.bgm-dot.is-playing {
+  background: var(--obs-sage);
+  box-shadow: 0 0 8px var(--obs-sage);
 }
 
-.bgm-volume {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  font-size: 0.78rem;
-  color: var(--muted);
-}
-
-.bgm-volume input {
-  width: 96px;
-  accent-color: var(--accent);
-  cursor: pointer;
-}
-
-.bgm-volume-value {
-  min-width: 2.4em;
-  font-variant-numeric: tabular-nums;
+.bgm-title {
+  font-size: 12.5px;
+  font-weight: 560;
+  color: var(--obs-text);
 }
 
 .bgm-hint {
-  margin: 0;
-  font-size: 0.78rem;
+  font-size: 11px;
+  color: var(--obs-text-dim);
+}
+
+.bgm-volume {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 10px;
+  font-size: 11.5px;
+  color: var(--obs-text-soft);
+}
+
+.bgm-volume-value {
+  min-width: 3em;
+  text-align: right;
+  font: 500 11.5px var(--mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--obs-gold);
 }
 </style>

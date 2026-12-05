@@ -1,104 +1,222 @@
 <script setup lang="ts">
 import { NAMES } from './config/names'
 import { storeToRefs } from 'pinia'
-import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { isDecimals, type ParticleId, type UpgradeId } from './config'
 import BgmPlayer from './components/BgmPlayer.vue'
 import DevPanel from './components/DevPanel.vue'
 import GameDialog from './components/GameDialog.vue'
 import ParticleWorkspace from './components/ParticleWorkspace.vue'
 import SavePanel from './components/SavePanel.vue'
-import UniverseScene from './components/UniverseScene.vue'
+import UnifiedUniverse from './components/unified/UnifiedUniverse.vue'
+import VisualPreferences from './components/unified/VisualPreferences.vue'
 import UpgradeShop from './components/UpgradeShop.vue'
-import type { VisualQuality } from './components/universeScene'
-import type { ExperimentStatus, VisualScheme } from './components/universeExperiment'
-import { stageTransitions, type StageTransition } from './components/universeTimeline'
 import { useGameStore } from './stores/game'
 
 const store = useGameStore()
 const { snapshot, autoSaveEnabled, lastSavedAt, saveMessage, loadError, storagePersistent, decimals,
-  offlineSummary, phaseTransition } =
+  offlineSummary, phaseTransition, universeRevision, visualSettings } =
   storeToRefs(store)
 
-const scene = ref<InstanceType<typeof UniverseScene> | null>(null)
+const scene = ref<InstanceType<typeof UnifiedUniverse> | null>(null)
 const saves = ref<InstanceType<typeof GameDialog> | null>(null)
 const settings = ref<InstanceType<typeof GameDialog> | null>(null)
 const theory = ref<InstanceType<typeof GameDialog> | null>(null)
 const developer = ref<InstanceType<typeof GameDialog> | null>(null)
-const devButton = ref<HTMLButtonElement | null>(null)
 const viewport = ref<HTMLElement | null>(null)
 const showParticles = ref(false)
-const visualQuality = ref<VisualQuality>('auto')
-const visualScheme = ref<VisualScheme>('A')
-const comparisonLocked = ref(false)
-const experimentStatus = ref<ExperimentStatus>('loading')
-const chapterVisible = ref(false)
-const directorCaption = ref<number | null>(null)
-const transition = ref<{ effect: StageTransition; preview: boolean } | null>(null)
+const hiddenUi = ref(false)
+const transition = ref(false)
 type PurchaseTarget = { type: 'upgrade'; id: UpgradeId } | { type: 'particle'; id: ParticleId }
 const pendingSave = ref<{ type: 'import'; text: string } | { type: 'overwrite' | 'reset' } | null>(null)
 const purchaseFeedback = ref('')
-const previousBackground = `${import.meta.env.BASE_URL}gojo%20vs%20sunuo.jpg`
+const directiveFeedback = ref<{ id: UpgradeId | 'strings'; message: string; seq: number } | null>(null)
+let feedbackSeq = 0
 
-onMounted(() => store.start())
-onUnmounted(() => store.stop())
+// Progressive Particle Catalog unlock (0A–0C hidden in normal player mode; revealed smoothly after 0C→0D transition)
+const isCatalogStage = (stageId: string): boolean => stageId === '0D' || stageId === 'complete'
+const catalogUnlocked = ref(isCatalogStage(snapshot.value.stage.id))
+const catalogUnseen = ref(false)
+const catalogUnlockNotice = ref(false)
+const pendingCatalogReveal = ref(false)
+let prevStageId = snapshot.value.stage.id
+let prevUniverseRevision = universeRevision.value
+let catalogNoticeTimer: ReturnType<typeof setTimeout> | undefined
 
-watch(phaseTransition, event => {
-  if (!event || event.to === '0A') return
-  startTransition(stageTransitions[event.to], false, event.sourceEnergy)
+const showCatalogEntry = computed(() => snapshot.value.dev || catalogUnlocked.value)
+
+function clearCatalogNoticeTimer(): void {
+  if (catalogNoticeTimer !== undefined) {
+    clearTimeout(catalogNoticeTimer)
+    catalogNoticeTimer = undefined
+  }
+}
+
+function dismissCatalogUnlockNotice(): void {
+  clearCatalogNoticeTimer()
+  catalogUnlockNotice.value = false
+}
+
+function triggerCatalogReveal(): void {
+  pendingCatalogReveal.value = false
+  catalogUnlocked.value = true
+  catalogUnseen.value = true
+  catalogUnlockNotice.value = true
+  clearCatalogNoticeTimer()
+  catalogNoticeTimer = setTimeout(() => {
+    catalogUnlockNotice.value = false
+    catalogNoticeTimer = undefined
+  }, 5600)
+}
+
+function toggleParticles(): void {
+  if (transition.value || !showCatalogEntry.value) return
+  const opening = !showParticles.value
+  showParticles.value = opening
+  if (opening) {
+    catalogUnseen.value = false
+    dismissCatalogUnlockNotice()
+  }
+}
+
+function openParticlesFromDirective(): void {
+  if (transition.value || !showCatalogEntry.value) return
+  showParticles.value = true
+  catalogUnseen.value = false
+  dismissCatalogUnlockNotice()
+}
+
+watch(
+  () => [snapshot.value.stage.id, universeRevision.value] as const,
+  ([stageId, rev]) => {
+    if (rev !== prevUniverseRevision) {
+      // Save import / hard reset / dev jump: sync silently without replaying first-time unlock toast
+      prevUniverseRevision = rev
+      prevStageId = stageId
+      pendingCatalogReveal.value = false
+      catalogUnseen.value = false
+      dismissCatalogUnlockNotice()
+      catalogUnlocked.value = isCatalogStage(stageId)
+      if (!showCatalogEntry.value) showParticles.value = false
+      return
+    }
+    const wasUnlockedStage = isCatalogStage(prevStageId)
+    const nowUnlockedStage = isCatalogStage(stageId)
+    prevStageId = stageId
+    if (!wasUnlockedStage && nowUnlockedStage) {
+      pendingCatalogReveal.value = true
+      void nextTick(() => {
+        // If no cinematic started (e.g. reduced motion), reveal immediately
+        if (pendingCatalogReveal.value && !transition.value) {
+          triggerCatalogReveal()
+        }
+      })
+    } else if (!nowUnlockedStage) {
+      pendingCatalogReveal.value = false
+      catalogUnlocked.value = false
+      catalogUnseen.value = false
+      dismissCatalogUnlockNotice()
+      if (!snapshot.value.dev) showParticles.value = false
+    }
+  },
+)
+
+const stageSubtitle = computed(() => {
+  if (snapshot.value.stage.id === '0C' && snapshot.value.universeVisual.inflationPurchased) {
+    return NAMES.upgrades.inflation + '进行中 · 加速迈向' + NAMES.stages['0D']
+  }
+  return snapshot.value.stage.subtitle
 })
 
-watch(() => snapshot.value.manual.gravityRequired, (required, previous) => {
-  if (previous && !required && snapshot.value.stage.id === '0A') scene.value?.playGravityFeedback()
+const distinctEventHint = computed(() => {
+  const hint = snapshot.value.stage.eventHint
+  if (!hint || hint === stageSubtitle.value) return ''
+  return hint
 })
 
-function startTransition(effect: StageTransition, preview: boolean, sourceEnergy?: number): void {
-  if (preview && transition.value) return
-  showParticles.value = false
-  for (const panel of [saves, settings, theory, developer]) panel.value?.close()
-  if (!scene.value?.playTransition(effect, preview, sourceEnergy)) focusAfterTransition(preview)
+const telemetryItemCount = computed(() => {
+  const { stage, universe } = snapshot.value
+  let count = 2 // 宇宙年龄 + 宇宙尺度 a
+  if (!universe.stable || stage.id === '0C') count += 1 // 时间流速
+  if (stage.id !== 'complete') count += 1 // 单位产能
+  if (universe.forces) count += 1 // 已解锁的力
+  if (universe.stable) count += 1 // 暗物质
+  return count
+})
+
+onMounted(() => {
+  store.start()
+  window.addEventListener('keydown', onKey)
+})
+onUnmounted(() => {
+  store.stop()
+  clearCatalogNoticeTimer()
+  window.removeEventListener('keydown', onKey)
+})
+
+function onKey(event: KeyboardEvent): void {
+  if (event.defaultPrevented || event.repeat || event.altKey || event.ctrlKey || event.metaKey ||
+      document.querySelector('dialog[open]') || showParticles.value ||
+      (event.target instanceof HTMLElement && event.target.matches('input, select, textarea, [contenteditable]'))) return
+  if (event.key === '0') scene.value?.resetView()
+  if (event.key.toLowerCase() === 'h' && !transition.value) hiddenUi.value = !hiddenUi.value
+  if (event.key.toLowerCase() === 'f') void fullscreen()
+}
+
+async function fullscreen(): Promise<void> {
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen()
+    else await document.documentElement.requestFullscreen()
+  } catch {
+    purchaseFeedback.value = '浏览器未能切换全屏。'
+  }
 }
 
 function openPanel(panel: InstanceType<typeof GameDialog> | null): void {
   if (!transition.value) panel?.open()
 }
 
-function previewTransition(effect: StageTransition): void {
-  startTransition(effect, true)
-}
-
-function toggleComparison(): void {
-  comparisonLocked.value = !comparisonLocked.value
-  scene.value?.captureComparison(comparisonLocked.value)
-}
-
 function condense(): void {
-  if (store.condense()) scene.value?.playCondensation()
+  if (transition.value) return
+  if (store.condense()) {
+    feedbackSeq += 1
+    directiveFeedback.value = {
+      id: 'strings',
+      seq: feedbackSeq,
+      message: '已凝聚 1 ' + NAMES.resources.stringModes + ' · 当前持有 ' + snapshot.value.universeVisual.stringModesHeld + ' 个',
+    }
+  }
 }
 
-function focusAfterTransition(preview: boolean): void {
-  void nextTick(() => {
-    if (transition.value || document.querySelector('dialog[open]')) return
-    (preview ? devButton.value : viewport.value)?.focus()
-  })
-}
-
-function onTransitionChange(effect: StageTransition | null, preview: boolean): void {
-  transition.value = effect ? { effect, preview } : null
-  if (!effect) focusAfterTransition(preview)
+function onTransitionChange(active: boolean): void {
+  transition.value = active
+  if (active) {
+    showParticles.value = false
+    for (const panel of [saves, settings, theory, developer]) panel.value?.close()
+  } else {
+    if (pendingCatalogReveal.value && isCatalogStage(snapshot.value.stage.id)) {
+      triggerCatalogReveal()
+    }
+    void nextTick(() => {
+      if (!transition.value && !document.querySelector('dialog[open]')) viewport.value?.focus({ preventScroll: true })
+    })
+  }
 }
 
 function requestPurchase(target: PurchaseTarget): void {
   if (transition.value) return
   const succeeded = target.type === 'upgrade' ? store.buy(target.id) : store.unlockParticle(target.id)
   purchaseFeedback.value = succeeded ? '' : '资源或可用条件已变化，请查看当前购买条件。'
-}
-
-async function openCondensation(): Promise<void> {
-  if (transition.value) return
-  showParticles.value = false
-  await nextTick()
-  if (!transition.value) viewport.value?.parentElement?.querySelector<HTMLElement>('#condense-one:not(:disabled)')?.focus()
+  if (succeeded && target.type === 'upgrade') {
+    feedbackSeq += 1
+    directiveFeedback.value = {
+      id: target.id,
+      seq: feedbackSeq,
+      message: target.id === 'spacetimeCurvature'
+        ? NAMES.upgrades.spacetimeCurvature + '已升至 Lv.' + snapshot.value.universeVisual.curvatureLevel
+        : NAMES.upgrades[target.id] + (target.id === 'gravity' || target.id === 'strongForce' ? '已点亮' : '已启动'),
+    }
+  }
 }
 
 function downloadText(text: string, filename: string): void {
@@ -134,8 +252,6 @@ function confirmSaveAction(): void {
   else if (store.resetSave()) {
     showParticles.value = false
     purchaseFeedback.value = ''
-    visualQuality.value = 'auto'
-    scene.value?.resetView()
   }
 }
 
@@ -146,8 +262,7 @@ function requestHardReset(): void {
   saves.value?.open()
 }
 
-function changeDecimals(event: Event): void {
-  const value = Number((event.target as HTMLSelectElement).value)
+function selectDecimals(value: number): void {
   if (isDecimals(value)) store.setDecimals(value)
 }
 
@@ -163,17 +278,35 @@ function handleImport(text: string): void {
 </script>
 
 <template>
-  <div class="app-shell" :class="{ 'is-transitioning': transition }">
-    <header class="top-bar scene-overlay" :inert="transition !== null">
+  <div class="app-shell" :class="{ 'is-transitioning': transition }"
+    :data-tone="visualSettings.toneMode" :data-chroma="visualSettings.chromaLevel">
+    <header v-show="!hiddenUi" class="top-bar scene-overlay" :inert="transition">
       <div class="app-header">
         <div class="brand">
           <span class="brand-mark" aria-hidden="true">✧</span>
           <h1>{{ snapshot.meta.title }}</h1>
         </div>
         <nav class="utility-bar" aria-label="游戏菜单">
-          <button type="button" class="chrome-button" :aria-pressed="showParticles" @click="!transition && (showParticles = !showParticles)">
-            {{ showParticles ? '宇宙场景' : NAMES.catalog }}
-          </button>
+          <Transition name="nav-slot-reveal">
+            <span v-if="showCatalogEntry" class="nav-catalog-slot">
+              <span class="nav-catalog-inner">
+                <button
+                  type="button"
+                  class="chrome-button"
+                  :class="{
+                    'is-catalog-unseen': catalogUnseen && !showParticles,
+                    'is-dev-early': snapshot.dev && !catalogUnlocked,
+                  }"
+                  :aria-pressed="showParticles"
+                  :title="snapshot.dev && !catalogUnlocked ? '开发者模式提前查看' : undefined"
+                  @click="toggleParticles"
+                >
+                  <i v-if="catalogUnseen && !showParticles" class="catalog-unseen-dot" aria-hidden="true"></i>
+                  {{ showParticles ? '返回宇宙' : NAMES.catalog }}
+                </button>
+              </span>
+            </span>
+          </Transition>
           <button type="button" class="chrome-button" @click="openPanel(theory)">{{ NAMES.theory }}</button>
           <button
             type="button"
@@ -182,66 +315,112 @@ function handleImport(text: string): void {
             :aria-label="pendingSave ? '存档有待确认操作' : loadError || !storagePersistent ? '存档有提示' : '存档'"
             @click="openPanel(saves)"
           >
-            <span class="menu-icon save-icon" aria-hidden="true">▫</span>
             存档<span v-if="pendingSave || loadError || !storagePersistent" class="warning-dot" aria-hidden="true"></span>
           </button>
-          <button type="button" class="chrome-button" @click="openPanel(settings)">
-            <span class="menu-icon" aria-hidden="true">⚙</span>设置
+          <button type="button" class="chrome-button" @click="openPanel(settings)">设置</button>
+          <span class="nav-divider" aria-hidden="true"></span>
+          <button
+            type="button"
+            class="chrome-button observation-control"
+            :disabled="showParticles"
+            @click="scene?.resetView()"
+          >
+            复位视角
           </button>
-          <button v-if="snapshot.dev" ref="devButton" type="button" class="chrome-button dev-link" @click="openPanel(developer)">
+          <button
+            type="button"
+            class="chrome-button observation-control"
+            :disabled="showParticles"
+            @click="hiddenUi = true"
+          >
+            纯净
+          </button>
+          <button type="button" class="chrome-button observation-control" @click="fullscreen">全屏</button>
+          <button v-if="snapshot.dev" type="button" class="chrome-button dev-link" @click="openPanel(developer)">
             开发者
           </button>
         </nav>
       </div>
-      <UpgradeShop v-if="snapshot.upgrades.length" :upgrades="snapshot.upgrades" @buy="requestPurchase({ type: 'upgrade', id: $event })" />
     </header>
 
     <main ref="viewport" class="viewport" :aria-label="'宇宙演化与' + NAMES.catalog" tabindex="-1">
-      <UniverseScene
+      <UnifiedUniverse
         ref="scene"
-        :visual="snapshot.visual"
-        :quality="visualQuality"
-        :experimental="Boolean(snapshot.dev) && visualScheme === 'B'"
-        :director="Boolean(snapshot.dev) && visualScheme === 'C'"
-        :cinematic="transition !== null"
+        :visual="snapshot.universeVisual"
+        :preferences="visualSettings"
+        :event="phaseTransition"
+        :revision="universeRevision"
         :catalog-open="showParticles"
-        @transition-change="onTransitionChange"
-        @experiment-status="experimentStatus = $event"
-        @chapter-change="chapterVisible = $event"
-        @director-caption="directorCaption = $event"
-      >
-        <div v-show="!showParticles" class="scene-hud">
-          <div class="stage-heading scene-overlay" :inert="transition !== null">
-            <div class="stage-label"><span aria-hidden="true"></span>{{ snapshot.stage.id === 'complete' ? NAMES.nextStage : '阶段 ' + snapshot.stage.id }}</div>
-            <h2 id="stage-title">{{ snapshot.stage.name }}</h2>
-            <p>{{ snapshot.stage.subtitle }}</p>
+        :dev="snapshot.dev"
+        @transition="onTransitionChange"
+        @settings="settings?.open()"
+      />
+
+      <div v-show="!showParticles && !hiddenUi" class="scene-hud" :inert="transition">
+        <div class="stage-heading scene-overlay">
+          <div class="stage-label">
+            <span aria-hidden="true"></span>
+            {{ snapshot.stage.id === 'complete' ? NAMES.nextStage : 'EPOCH ' + snapshot.stage.id }}
           </div>
+          <h2 id="stage-title">{{ snapshot.stage.name }}</h2>
+          <p>{{ stageSubtitle }}</p>
+        </div>
 
-          <dl class="resources scene-overlay" :inert="transition !== null" aria-label="资源与产量">
-            <div v-for="resource in snapshot.resources" :key="resource.id" class="resource" :title="resource.description">
-              <dt><span aria-hidden="true">{{ resource.symbol }}</span>{{ resource.name }}</dt>
-              <dd class="resource-amount">{{ resource.amount }}</dd>
-              <dd v-if="resource.id === 'energy'" class="resource-rate">+{{ resource.rate }} {{ NAMES.units.energy }}/秒</dd>
-              <dd v-else-if="snapshot.stage.id === '0C' || snapshot.stage.id === '0D'" class="resource-rate">剩余可凝聚 {{ snapshot.manual.stringsRemaining }} 个</dd>
-            </div>
-          </dl>
+        <dl class="resources scene-overlay" aria-label="资源与产量">
+          <div v-for="resource in snapshot.resources" :key="resource.id" class="resource" :title="resource.description">
+            <dt>
+              <span class="resource-name">{{ resource.name }}</span>
+              <span class="res-sym" aria-hidden="true">{{ resource.symbol }}</span>
+            </dt>
+            <dd class="resource-amount">{{ resource.amount }}</dd>
+            <dd v-if="resource.id === 'energy'" class="resource-rate">
+              <i class="resource-rate-dot" aria-hidden="true"></i>+{{ resource.rate }} {{ NAMES.units.energy }}/秒
+            </dd>
+            <dd v-else-if="snapshot.stage.id === '0C' || snapshot.stage.id === '0D'" class="resource-rate is-muted-rate">
+              剩余可凝聚 {{ snapshot.manual.stringsRemaining }} 个
+            </dd>
+            <dd v-if="resource.id === 'stringModes' && snapshot.universe.stable" class="string-pips" aria-hidden="true">
+              <i
+                v-for="slot in snapshot.universe.totalTypes"
+                :key="slot"
+                :class="
+                  slot <= snapshot.universeVisual.unlockedParticles.length
+                    ? 'spent'
+                    : slot <= snapshot.universeVisual.unlockedParticles.length + snapshot.universeVisual.stringModesHeld
+                      ? 'held'
+                      : ''
+                "
+              ></i>
+            </dd>
+          </div>
+        </dl>
 
-          <div class="telemetry scene-overlay" :inert="transition !== null">
-            <p v-if="snapshot.stage.eventHint" class="event-hint">{{ snapshot.stage.eventHint }}</p>
-            <dl aria-label="宇宙状态">
+        <div class="telemetry scene-overlay">
+          <Transition name="observation-hint" mode="out-in">
+            <p v-if="distinctEventHint" :key="distinctEventHint" class="event-hint">
+              <i aria-hidden="true"></i>{{ distinctEventHint }}
+            </p>
+          </Transition>
+          <div class="telemetry-panel">
+            <dl aria-label="宇宙状态" :class="{ 'is-compact-grid': telemetryItemCount <= 4 }">
               <div><dt>宇宙年龄</dt><dd>{{ snapshot.universe.time }}</dd></div>
               <div v-if="!snapshot.universe.stable || snapshot.stage.id === '0C'"><dt>时间流速</dt><dd>{{ snapshot.universe.timeFlow }}</dd></div>
-              <div><dt>宇宙尺度 a</dt><dd>{{ snapshot.universe.scale }}</dd></div>
-              <div v-if="snapshot.stage.id !== 'complete'"><dt>{{ snapshot.stage.id === '0D' ? NAMES.stages['0D'] + '单位产能' : '单位产能' }}</dt><dd>{{ snapshot.universe.energyPerPlanck }} {{ NAMES.units.energy }}/{{ NAMES.units.planckTime }}</dd></div>
-              <div v-if="snapshot.universe.forces"><dt>已解锁的力</dt><dd>{{ snapshot.universe.forces }}</dd></div>
+              <div><dt>宇宙尺度 a</dt><dd class="is-scale-val">{{ snapshot.universe.scale }}</dd></div>
+              <div v-if="snapshot.stage.id !== 'complete'">
+                <dt>{{ snapshot.stage.id === '0D' ? NAMES.stages['0D'] + '单位产能' : '单位产能' }}</dt>
+                <dd>{{ snapshot.universe.energyPerPlanck }} {{ NAMES.units.energy }}/{{ NAMES.units.planckTime }}</dd>
+              </div>
+              <div v-if="snapshot.universe.forces"><dt>已解锁的力</dt><dd class="is-forces-val">{{ snapshot.universe.forces }}</dd></div>
               <div v-if="snapshot.universe.stable">
                 <dt>{{ NAMES.particles.darkMatter.name }}{{ snapshot.stage.id === 'complete' ? '生效' : '带入' }}</dt>
-                <dd>{{ snapshot.universe.darkStock }} · +{{ snapshot.universe.darkBonus }}%</dd>
+                <dd class="is-accent-val">{{ snapshot.universe.darkStock }} · +{{ snapshot.universe.darkBonus }}%</dd>
               </div>
             </dl>
           </div>
+        </div>
 
-          <section v-if="snapshot.settlement" class="settlement scene-overlay" :inert="transition !== null" aria-labelledby="settlement-title">
+        <Transition name="settlement-rise">
+          <section v-if="snapshot.settlement" class="settlement scene-overlay" aria-labelledby="settlement-title">
             <h3 id="settlement-title">{{ NAMES.settlement }}</h3>
             <dl>
               <div><dt>解锁顺序首组</dt><dd>{{ snapshot.settlement.first }}</dd></div>
@@ -255,83 +434,77 @@ function handleImport(text: string): void {
               </li>
             </ul>
           </section>
-        </div>
+        </Transition>
 
-        <div
-          v-if="transition && !chapterVisible && directorCaption !== 0 &&
-            (transition.preview || transition.effect.to !== 'expansion')"
-          :key="transition.effect.to + ':' + transition.preview"
-          class="transition-caption"
-          :class="{ 'director-caption': directorCaption !== null }"
-          :style="directorCaption === null ? undefined : { opacity: directorCaption }"
-          role="status"
-        >
-          <span>{{ transition.effect.label }}{{ transition.preview ? ' · 动画预览' : '' }}</span>
-          <strong>{{ transition.effect.title }}</strong>
-          <p>{{ transition.effect.narration }}</p>
-        </div>
-      </UniverseScene>
+        <UpgradeShop
+          v-if="snapshot.stage.id !== 'complete'"
+          :snapshot="snapshot"
+          :feedback="directiveFeedback"
+          @buy="requestPurchase({ type: 'upgrade', id: $event })"
+          @condense="condense"
+          @catalog="openParticlesFromDirective"
+        />
+      </div>
 
-      <ParticleWorkspace
-        v-if="showParticles"
-        :snapshot="snapshot"
-        @unlock="requestPurchase({ type: 'particle', id: $event })"
-        @condense="openCondensation"
-      />
+      <Transition name="workspace-fade">
+        <ParticleWorkspace
+          v-if="showParticles"
+          :snapshot="snapshot"
+          @unlock="requestPurchase({ type: 'particle', id: $event })"
+          @condense="condense"
+        />
+      </Transition>
     </main>
 
-    <footer class="action-bar scene-overlay" :inert="transition !== null">
+    <footer v-show="!hiddenUi" class="action-bar scene-overlay" :inert="transition">
       <section class="stage-goal" aria-labelledby="goal-heading">
         <div class="goal-top">
           <h2 id="goal-heading" class="bar-label">{{ snapshot.stage.id === '0C' ? NAMES.stages['0D'] + '进度' : '阶段目标' }}</h2>
           <span v-if="snapshot.stage.progressText" class="goal-count">{{ snapshot.stage.progressText }}</span>
         </div>
         <p>{{ snapshot.stage.goal }}</p>
-        <progress
-          v-if="snapshot.stage.id !== 'complete'"
-          class="goal-progress"
-          aria-labelledby="goal-heading"
-          :value="snapshot.stage.progress"
-          max="1"
-        ></progress>
-      </section>
-
-      <section class="manual-actions" aria-label="阶段操作">
-        <div class="manual-copy">
-          <p v-if="snapshot.stage.id === '0A'" class="manual-hint">
-            {{ snapshot.manual.gravityRequired ? '先购买' + NAMES.forces.gravity : snapshot.manual.expansion.canBuy ? '已达到启动阈值' : NAMES.observations.vacuumFluctuation + '持续积累' + NAMES.resources.energy }}
-          </p>
-          <p v-else-if="snapshot.stage.id === '0C' || (snapshot.stage.id === '0D' && !showParticles)" class="manual-hint">
-            {{ snapshot.manual.stringsRemaining ? '单次凝聚，价格随累计数量上涨' : '已达累计凝聚上限' }}
-          </p>
-        </div>
-        <div class="manual-buttons">
-          <button v-if="snapshot.stage.id === '0A'" type="button" class="action-button" :disabled="!snapshot.manual.expansion.canBuy" @click="store.buy('expansion')">
-            <span class="action-icon" aria-hidden="true">↗</span>
-            <span class="action-name">触发{{ NAMES.upgrades.expansion }}</span>
-            <span class="action-cost">{{ snapshot.manual.expansion.cost }} {{ NAMES.units.energy }}</span>
-          </button>
-          <button v-else-if="snapshot.stage.id === '0C' || (snapshot.stage.id === '0D' && !showParticles)" id="condense-one"
-            type="button" class="action-button secondary-action" :disabled="!snapshot.manual.canCondenseOne" @click="condense">
-            凝聚 1 个 <span class="action-cost">{{ snapshot.manual.singleCost }} {{ NAMES.units.energy }}</span>
-          </button>
+        <div v-if="snapshot.stage.id !== 'complete'" class="goal-track" role="progressbar"
+          aria-labelledby="goal-heading" :aria-valuenow="Math.round(snapshot.stage.progress * 100)" aria-valuemin="0" aria-valuemax="100">
+          <div class="goal-fill" :style="{ width: Math.max(0, Math.min(1, snapshot.stage.progress)) * 100 + '%' }"></div>
         </div>
       </section>
     </footer>
 
-    <aside v-if="offlineSummary || purchaseFeedback" class="game-notice scene-overlay" :inert="transition !== null" role="status">
-      <div v-if="offlineSummary">
-        <strong>离线收益 · {{ offlineSummary.duration }}</strong>
-        <p>{{ NAMES.resources.energy }} +{{ offlineSummary.energy }} {{ NAMES.units.energy }}</p>
-        <p v-if="offlineSummary.gravityBonusApplied">{{ NAMES.forces.gravity }}离线加成已生效。</p>
-        <p v-if="offlineSummary.particles">粒子库存合计 +{{ offlineSummary.particles }}</p>
-        <p>{{ snapshot.stage.goal }}</p>
-      </div>
-      <p v-else>{{ purchaseFeedback }}</p>
-      <button type="button" class="chrome-button" aria-label="关闭提示" @click="offlineSummary = null; purchaseFeedback = ''">×</button>
-    </aside>
+    <button v-if="hiddenUi && !transition" type="button" class="chrome-button is-primary-btn restore-hud" @click="hiddenUi = false">
+      恢复界面
+    </button>
 
-    <GameDialog ref="saves" title="存档" label-id="save-dialog-title" @close="onSaveDialogClose">
+    <Transition name="notice-slide">
+      <aside
+        v-if="!hiddenUi && catalogUnlockNotice && !offlineSummary && !purchaseFeedback"
+        class="catalog-unlock-toast scene-overlay"
+        :inert="transition"
+        role="status"
+      >
+        <i class="catalog-unlock-spark" aria-hidden="true">✧</i>
+        <span>已开放「{{ NAMES.catalog }}」图鉴 · 可查看并析出基本粒子</span>
+        <button type="button" class="catalog-unlock-link" @click="openParticlesFromDirective">查看</button>
+        <button type="button" class="catalog-unlock-close" aria-label="关闭解锁提示" @click="dismissCatalogUnlockNotice">×</button>
+      </aside>
+    </Transition>
+
+    <Transition name="notice-slide">
+      <aside v-if="!hiddenUi && (offlineSummary || purchaseFeedback)" class="game-notice scene-overlay" :inert="transition" role="status">
+        <div class="game-notice-content">
+          <template v-if="offlineSummary">
+            <strong>离线收益 · {{ offlineSummary.duration }}</strong>
+            <p>{{ NAMES.resources.energy }} +{{ offlineSummary.energy }} {{ NAMES.units.energy }}</p>
+            <p v-if="offlineSummary.gravityBonusApplied">{{ NAMES.forces.gravity }}离线加成已生效。</p>
+            <p v-if="offlineSummary.particles">粒子库存合计 +{{ offlineSummary.particles }}</p>
+            <p>{{ snapshot.stage.goal }}</p>
+          </template>
+          <p v-else>{{ purchaseFeedback }}</p>
+        </div>
+        <button type="button" class="chrome-button notice-close" aria-label="关闭提示" @click="offlineSummary = null; purchaseFeedback = ''">×</button>
+      </aside>
+    </Transition>
+
+    <GameDialog ref="saves" title="存档管理" subtitle="本地自动持久化 · 支持导出与迁移" label-id="save-dialog-title" @close="onSaveDialogClose">
       <SavePanel
         :auto-save-enabled="autoSaveEnabled"
         :last-saved-at="lastSavedAt"
@@ -351,57 +524,73 @@ function handleImport(text: string): void {
       />
     </GameDialog>
 
-    <GameDialog ref="theory" :title="NAMES.theory" label-id="theory-dialog-title">
-      <section v-for="force in snapshot.theory" :key="force.id" class="card">
-        <strong>{{ force.name }} · {{ force.unlocked ? '已点亮' : '未点亮' }}</strong>
+    <GameDialog ref="theory" :title="NAMES.theory" subtitle="基本相互作用与宇宙演化法则" label-id="theory-dialog-title">
+      <section v-for="force in snapshot.theory" :key="force.id" class="card theory-card" :class="{ 'is-unlocked': force.unlocked }">
+        <div class="theory-card-head">
+          <strong>{{ force.name }}</strong>
+          <span class="theory-status-badge" :class="{ 'is-on': force.unlocked }">
+            <i aria-hidden="true"></i>{{ force.unlocked ? '已点亮' : '未点亮' }}
+          </span>
+        </div>
         <p>{{ force.passive }}</p>
-        <button v-if="force.action" type="button" class="chrome-button" :disabled="!force.action.canBuy"
-          @click="requestPurchase({ type: 'upgrade', id: force.action.id })">
-          购买{{ force.name }} · {{ force.action.cost }} {{ NAMES.units.energy }}
-        </button>
-        <small v-if="force.action?.shortfall">{{ force.action.shortfall }}</small>
+        <div v-if="force.action" class="theory-card-footer">
+          <button
+            type="button"
+            class="action-button"
+            :disabled="!force.action.canBuy"
+            @click="requestPurchase({ type: 'upgrade', id: force.action.id })"
+          >
+            购买{{ force.name }} · {{ force.action.cost }} {{ NAMES.units.energy }}
+          </button>
+          <small v-if="force.action?.shortfall" class="theory-shortfall">{{ force.action.shortfall }}</small>
+        </div>
       </section>
     </GameDialog>
 
-    <GameDialog ref="settings" title="设置" label-id="settings-dialog-title">
-      <section class="card settings-info" :style="{ backgroundImage: `linear-gradient(90deg, #0d0f17 25%, #0d0f17bd), url('${previousBackground}')` }">
-        <h3>{{ snapshot.meta.title }}</h3>
-        <p>{{ snapshot.meta.subtitle }} · {{ snapshot.meta.version }}</p>
-        <p v-if="snapshot.meta.temporaryBalance">第 0 阶段使用占位数值。</p>
+    <GameDialog ref="settings" title="画面与观测设置" subtitle="视觉与观测偏好自动本地保存" label-id="settings-dialog-title">
+      <section class="card settings-info">
+        <div class="settings-info-head">
+          <h3>{{ snapshot.meta.title }}</h3>
+          <span class="settings-version">{{ snapshot.meta.version }}</span>
+        </div>
+        <p>{{ snapshot.meta.subtitle }}<template v-if="snapshot.meta.temporaryBalance"> · 第 0 阶段占位数值</template></p>
         <dl>
-          <div><dt>游玩时间</dt><dd>{{ snapshot.meta.playTime }}</dd></div>
-          <div><dt>游戏速度</dt><dd>{{ snapshot.meta.speed }}</dd></div>
+          <div><dt>累计游玩时间</dt><dd>{{ snapshot.meta.playTime }}</dd></div>
+          <div><dt>当前演化倍率</dt><dd>{{ snapshot.meta.speed }}</dd></div>
         </dl>
       </section>
+
       <section class="card advancement-setting">
-        <label for="display-decimals">数值小数位</label>
-        <select id="display-decimals" :value="decimals" @change="changeDecimals">
-          <option v-for="value in [2, 3, 4]" :key="value" :value="value">{{ value }} 位</option>
-        </select>
+        <div class="advancement-setting-meta">
+          <span class="advancement-setting-title">数值小数位</span>
+          <span class="advancement-setting-hint">科学计数与资源读数精度</span>
+        </div>
+        <div class="segmented-chips" role="radiogroup" aria-label="数值小数位">
+          <button
+            v-for="value in [2, 3, 4]"
+            :key="value"
+            type="button"
+            class="setting-chip"
+            :class="{ 'is-active': decimals === value }"
+            :aria-pressed="decimals === value"
+            @click="selectDecimals(value)"
+          >
+            {{ value }} 位
+          </button>
+        </div>
       </section>
-      <section class="card advancement-setting">
-        <label for="visual-quality">宇宙画质</label>
-        <select id="visual-quality" v-model="visualQuality">
-          <option value="auto">自动</option>
-          <option value="low">低</option>
-          <option value="medium">中</option>
-          <option value="high">高</option>
-        </select>
-        <small>自动档会在设备持续绘制缓慢时降低画质。</small>
-      </section>
+
+      <VisualPreferences :model-value="visualSettings" @update:model-value="store.setVisualSettings" />
       <BgmPlayer />
-      <button type="button" class="chrome-button" @click="requestHardReset">硬重置</button>
+
+      <div class="settings-danger-row">
+        <span>清空进度并从 0A 重新开始</span>
+        <button type="button" class="chrome-button is-danger-btn" @click="requestHardReset">硬重置存档</button>
+      </div>
     </GameDialog>
 
-    <GameDialog v-if="snapshot.dev" ref="developer" title="开发者通道" label-id="dev-dialog-title">
-      <DevPanel
-        v-model:scheme="visualScheme"
-        :experiment-status="experimentStatus"
-        :comparison-locked="comparisonLocked"
-        @preview="previewTransition"
-        @toggle-comparison="toggleComparison"
-      />
+    <GameDialog v-if="snapshot.dev" ref="developer" title="开发者通道" subtitle="DEV ONLY · 正式版普通模式隐藏" label-id="dev-dialog-title">
+      <DevPanel @preview="scene?.preview($event)" />
     </GameDialog>
-
   </div>
 </template>

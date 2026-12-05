@@ -1,0 +1,273 @@
+/* =========================================================================
+   Observatory Soft Black-Gold Theme System (Tone Tendency x Chroma Level)
+   Synchronized across HUD, floating directives, telemetry, modals, & atlas.
+   ========================================================================= */
+.app-shell {
+  --obs-surface: rgba(12, 14, 21, 0.56);
+  --obs-surface-strong: rgba(12, 14, 22, 0.80);
+  --obs-surface-hover: rgba(22, 26, 38, 0.74);
+  --obs-modal-bg: rgba(12, 14, 22, 0.90);
+
+  --obs-border: rgba(226, 214, 196, 0.11);
+  --obs-border-strong: rgba(226, 214, 196, 0.24);
+  --obs-border-gold: rgba(218, 176, 120, 0.34);
+
+  --obs-text: #edeae4;
+  --obs-text-soft: #aba9b2;
+  --obs-text-dim: #7c7e8c;
+
+  --obs-gold: #dab27a;
+  --obs-gold-bright: #ecd1a2;
+  --obs-mist-blue: #8ba8be;
+  --obs-ash-teal: #85b2ab;
+  --obs-sage: #8bb9a4;
+
+  --obs-radius: 14px;
+  --obs-serif: 'Noto Serif SC', 'Songti SC', 'STSong', Georgia, serif;
+
+  /* Mirror observatory accents onto legacy base variables for total unity */
+  --accent: var(--obs-gold);
+  --ok: var(--obs-sage);
+  --warn: var(--obs-gold-bright);
+  --border: var(--obs-border);
+  --border-strong: var(--obs-border-strong);
+  --text: var(--obs-text);
+  --muted: var(--obs-text-soft);
+}
+
+/* Tone Tendency Overrides */
+.app-shell[data-tone='cool'] {
+  --obs-gold: #9ab9d4;
+  --obs-gold-bright: #c8dfef;
+  --obs-mist-blue: #8cb6d4;
+  --obs-ash-teal: #7eb6c0;
+  --obs-sage: #86c0bc;
+  --obs-border-gold: rgba(154, 185, 212, 0.38);
+}
+
+.app-shell[data-tone='warm'] {
+  --obs-gold: #e4b576;
+  --obs-gold-bright: #f4d7a4;
+  --obs-mist-blue: #c8a67e;
+  --obs-ash-teal: #c99e6b;
+  --obs-sage: #c8b282;
+  --obs-border-gold: rgba(228, 181, 118, 0.42);
+}
+
+/* Chroma Level Overrides (3x3 = 9 synchronized high-contrast combinations) */
+.app-shell[data-chroma='standard'] {
+  --obs-gold: #e4b574;
+  --obs-gold-bright: #f3d7a3;
+  --obs-mist-blue: #8cb2cf;
+  --obs-ash-teal: #7ebbb2;
+  --obs-sage: #86c4a8;
+}
+.app-shell[data-tone='cool'][data-chroma='standard'] {
+  --obs-gold: #8db9dc;
+  --obs-gold-bright: #c5e2f8;
+  --obs-mist-blue: #7ab3dc;
+  --obs-ash-teal: #72bcc8;
+  --obs-sage: #7bc7c2;
+  --obs-border-gold: rgba(141, 185, 220, 0.42);
+}
+.app-shell[data-tone='warm'][data-chroma='standard'] {
+  --obs-gold: #eba959;
+  --obs-gold-bright: #f9d696;
+  --obs-mist-blue: #d2a46e;
+  --obs-ash-teal: #d49855;
+  --obs-sage: #d1b578;
+  --obs-border-gold: rgba(235, 169, 89, 0.46);
+}
+
+.app-shell[data-chroma='vivid'] {
+  --obs-gold: #efa952;
+  --obs-gold-bright: #fbd996;
+  --obs-mist-blue: #7eb6e0;
+  --obs-ash-teal: #6cc4b8;
+  --obs-sage: #77cfa6;
+  --obs-border-gold: rgba(239, 169, 82, 0.46);
+}
+.app-shell[data-tone='cool'][data-chroma='vivid'] {
+  --obs-gold: #7ab6e8;
+  --obs-gold-bright: #bce2ff;
+  --obs-mist-blue: #68b2ec;
+  --obs-ash-teal: #60c4d4;
+  --obs-sage: #6bd0ca;
+  --obs-border-gold: rgba(122, 182, 232, 0.46);
+}
+.app-shell[data-tone='warm'][data-chroma='vivid'] {
+  --obs-gold: #f2a142;
+  --obs-gold-bright: #ffe09e;
+  --obs-mist-blue: #dca059;
+  --obs-ash-teal: #de9242;
+  --obs-sage: #d9b66b;
+  --obs-border-gold: rgba(242, 161, 66, 0.50);
+}
+
+/* =========================================================================
+   Bottom-Left Cosmic Observatory Telemetry (Airy, Refined, Non-Colliding)
+   ========================================================================= */
+.app-shell .telemetry {
+  left: 0;
+  bottom: var(--scene-inset);
+  max-width: min(440px, 46vw);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.telemetry .event-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  max-width: 100%;
+  padding: 5px 13px 5px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  line-height: 1.3;
+  letter-spacing: 0.02em;
+  color: rgba(234, 230, 223, 0.92);
+  background: rgba(11, 13, 21, 0.62);
+  border: 1px solid color-mix(in srgb, var(--obs-gold) 24%, var(--obs-border));
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+.event-hint i {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--obs-gold-bright);
+  box-shadow: 0 0 8px var(--obs-gold);
+  animation: telemetry-beacon 3s ease-in-out infinite;
+}
+
+.telemetry-panel {
+  position: relative;
+  width: 100%;
+  padding: 10px 16px 11px 15px;
+  border-radius: var(--obs-radius);
+  background: linear-gradient(135deg, rgba(11, 13, 21, 0.62), rgba(11, 13, 21, 0.34));
+  border: 1px solid rgba(226, 214, 196, 0.09);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  overflow: hidden;
+}
+.telemetry-panel::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 2px;
+  border-radius: 999px;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--obs-gold) 75%, transparent),
+    color-mix(in srgb, var(--obs-ash-teal) 55%, transparent)
+  );
+  opacity: 0.78;
+}
+
+.telemetry dl {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, auto));
+  gap: 10px 20px;
+  margin: 0;
+  text-shadow: 0 1px 10px rgba(4, 6, 12, 0.85);
+}
+.telemetry dl.is-compact-grid {
+  grid-template-columns: repeat(2, minmax(0, auto));
+}
+.telemetry dl > div {
+  min-width: 0;
+}
+.telemetry dt {
+  color: var(--obs-text-dim);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+.telemetry dd {
+  margin: 3px 0 0;
+  color: var(--obs-text);
+  font: 500 12px/1.28 var(--mono);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.telemetry dd.is-scale-val {
+  color: var(--obs-gold-bright);
+}
+.telemetry dd.is-accent-val {
+  color: var(--obs-ash-teal);
+}
+.telemetry dd.is-forces-val {
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  color: rgba(232, 228, 222, 0.9);
+}
+
+.observation-hint-enter-active,
+.observation-hint-leave-active {
+  transition: opacity 220ms var(--ease-out-fluid), transform 220ms var(--ease-out-fluid);
+}
+.observation-hint-enter-from {
+  opacity: 0;
+  transform: translateY(5px);
+}
+.observation-hint-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
+}
+
+@keyframes telemetry-beacon {
+  0%, 100% { opacity: 0.65; transform: scale(0.9); }
+  50% { opacity: 1; transform: scale(1.15); }
+}
+
+/* =========================================================================
+   Responsive Telemetry Adjustments
+   ========================================================================= */
+@media (max-width: 960px) {
+  .app-shell .telemetry {
+    max-width: min(360px, 47vw);
+  }
+  .telemetry dl {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 14px;
+  }
+}
+
+@media (max-width: 760px) {
+  .app-shell .telemetry {
+    max-width: min(210px, 50vw);
+    gap: 6px;
+  }
+  .telemetry-panel {
+    padding: 7px 9px 8px 10px;
+  }
+  .telemetry dl {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px 8px;
+  }
+  .telemetry dt { font-size: 9px; }
+  .telemetry dd { font-size: 10px; line-height: 1.25; }
+  .telemetry dd.is-forces-val { font-size: 9.5px; }
+  .telemetry .event-hint {
+    font-size: 10px;
+    border-radius: 10px;
+    padding: 4px 8px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .event-hint i { animation: none; }
+  .observation-hint-enter-active,
+  .observation-hint-leave-active { transition: none; }
+}

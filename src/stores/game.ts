@@ -1,10 +1,11 @@
 import { defineStore } from 'pinia'
 import { computed, markRaw, ref, shallowRef } from 'vue'
 import { GAME_CONFIG, type Decimals, type ParticleId, type Phase, type ResourceId, type UpgradeId } from '../config'
+import type { VisualSettings } from '../config/visualSettings'
 import { GameEngine } from '../game/engine'
 import { DEFAULT_SAVE_KEY, type DeserializeResult } from '../game/save'
 import { SETTINGS_KEY, SaveController, type ImportOutcome } from '../game/saveController'
-import { buildSnapshot, formatOffline } from '../game/snapshot'
+import { buildSnapshot, buildUniverseVisual, formatOffline, type UniverseVisual, type UniverseTransition } from '../game/snapshot'
 import { settleOffline, shouldShowOfflineSummary, type OfflineSummary } from '../game/offline'
 import { createBrowserSaveStorage } from '../storage/browserStorage'
 
@@ -36,7 +37,9 @@ export const useGameStore = defineStore('game', () => {
     restored.status === 'restored' && restored.migrated ? '旧存档已迁移到 v4。' : null,
   )
   const offlineSummary = ref<ReturnType<typeof formatOffline> | null>(null)
-  const phaseTransition = shallowRef<{ from: Phase; to: Phase; sourceEnergy?: number } | null>(null)
+  const phaseTransition = shallowRef<UniverseTransition | null>(null)
+  const universeRevision = ref(0)
+  const visualSettings = shallowRef(saves.visual)
   const revision = ref(0)
   let frameId: number | null = null
   let lastFrameAt: number | null = null
@@ -62,18 +65,22 @@ export const useGameStore = defineStore('game', () => {
     revision.value += 1
   }
 
-  function publishPhase(from: Phase, sourceEnergy?: number): void {
-    publish()
+  function publishPhase(from: Phase, source?: UniverseVisual, cinematic = true): void {
     const to = engine.state.phase
-    if (from !== to) phaseTransition.value = { from, to, sourceEnergy }
+    if (from !== to && cinematic) {
+      checkpoint()
+      phaseTransition.value = { from, to, source }
+    }
+    publish()
   }
 
   function frame(now: number): void {
     const before = engine.state.phase
+    const source = before === '0C' ? snapshot.value.universeVisual : undefined
     tickVisible(now)
     if (before !== engine.state.phase || now - lastPublishAt >= PUBLISH_INTERVAL_MS) {
       lastPublishAt = now
-      publishPhase(before)
+      publishPhase(before, source)
     }
     if (saves.tickAutoSave()) {
       lastSavedAt.value = saves.lastSavedAt
@@ -104,7 +111,7 @@ export const useGameStore = defineStore('game', () => {
     hiddenAt = now
     if (offline.applied) {
       setOfflineSummary(offline)
-      publishPhase(before)
+      publishPhase(before, undefined, false)
     }
   }
 
@@ -116,7 +123,7 @@ export const useGameStore = defineStore('game', () => {
     else {
       const before = engine.state.phase
       tickVisible(now)
-      publishPhase(before)
+      publishPhase(before, undefined, false)
       hiddenAt = now
     }
     lastFrameAt = null
@@ -162,10 +169,9 @@ export const useGameStore = defineStore('game', () => {
 
   function buy(id: UpgradeId): boolean {
     const phase = engine.state.phase
-    const sourceEnergy = id === 'expansion' ? snapshot.value.visual.energyIntensity : undefined
+    const source = id === 'expansion' || id === 'strongForce' ? buildUniverseVisual(engine) : undefined
     const purchased = id === 'expansion' ? engine.startExpansion() : engine.buyUpgrade(id === 'spacetimeCurvature' ? 'curvature' : id)
-    if (purchased && id === 'expansion') checkpoint()
-    publishPhase(phase, sourceEnergy)
+    publishPhase(phase, source)
     return purchased
   }
 
@@ -186,6 +192,11 @@ export const useGameStore = defineStore('game', () => {
     saves.setDecimals(value)
     decimals.value = saves.decimals
     publish()
+  }
+
+  function setVisualSettings(value: VisualSettings): void {
+    saves.setVisualSettings(value)
+    visualSettings.value = saves.visual
   }
 
   function toggleAutoSave(enabled: boolean): void {
@@ -238,6 +249,8 @@ export const useGameStore = defineStore('game', () => {
     decimals.value = saves.decimals
     offlineSummary.value = null
     phaseTransition.value = null
+    universeRevision.value++
+    visualSettings.value = saves.visual
     saveMessage.value = '存档已重置，游戏已从头开始。'
     publish()
     return true
@@ -257,6 +270,7 @@ export const useGameStore = defineStore('game', () => {
     }
     offlineSummary.value = null
     phaseTransition.value = null
+    universeRevision.value++
     autoSaveEnabled.value = saves.autoSaveEnabled
     decimals.value = saves.decimals
     publish()
@@ -275,6 +289,8 @@ export const useGameStore = defineStore('game', () => {
 
   function devSetPhase(phase: Phase): void {
     if (!devMode || !engine.setPhase(phase)) return
+    phaseTransition.value = null
+    universeRevision.value++
     publish()
   }
 
@@ -287,8 +303,9 @@ export const useGameStore = defineStore('game', () => {
   function devFastForward(seconds: number): void {
     if (!devMode) return
     const before = engine.state.phase
+    const source = buildUniverseVisual(engine)
     engine.simulate(seconds)
-    publishPhase(before)
+    publishPhase(before, source)
   }
 
   function devDumpState(): void {
@@ -296,9 +313,9 @@ export const useGameStore = defineStore('game', () => {
   }
 
   return {
-    snapshot, phaseTransition, offlineSummary, decimals, storagePersistent, loadError, autoSaveEnabled,
+    snapshot, phaseTransition, universeRevision, visualSettings, offlineSummary, decimals, storagePersistent, loadError, autoSaveEnabled,
     lastSavedAt, saveMessage, start, stop, buy, unlockParticle, condense,
-    setDecimals, toggleAutoSave, saveNow, exportSaveJson, exportOriginalSaveText,
+    setDecimals, setVisualSettings, toggleAutoSave, saveNow, exportSaveJson, exportOriginalSaveText,
     confirmOverwrite, resetSave, checkImport, importSave, devInject, devSetPhase, devSetSpeed, devFastForward, devDumpState,
   }
 })

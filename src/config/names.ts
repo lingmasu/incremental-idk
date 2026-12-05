@@ -95,6 +95,11 @@ export const NAMES = {
     reheat: stages['0D'] + '开始',
     settlement,
   },
+  unifiedTransitions: {
+    '0A-0B': '维度舒展 · 度规初生',
+    '0B-0C': '对称破缺 · 三色锁合',
+    '0C-0D': '暴胀骤停 · 热浴初生',
+  },
   // 实验性章节字幕，供美术对照，正式文案待设计 Owner 确认。
   experimentalChapters: {
     phase0: {

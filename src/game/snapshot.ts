@@ -18,6 +18,29 @@ export interface VisualSnapshot {
   unlockedParticles: readonly ParticleId[]
 }
 
+export function buildUniverseVisual(engine: GameEngine) {
+  const { state, config } = engine
+  return {
+    phase: state.phase,
+    gravityUnlocked: state.gravityUnlocked,
+    energy: state.phase === '0A' ? state.energy.min(config.phase0.expansionCost).toNumber() : 0,
+    curvatureLevel: state.compressionLevel,
+    inflationPurchased: state.inflationLevel > 0,
+    reheatProgress: engine.getReheatProgress(),
+    scaleExponent: log10Number(engine.getCosmicScale()),
+    stringModesHeld: state.stringModes,
+    unlockedParticles: config.particles.filter(({ id }) => state.unlockedParticles[id]).map(({ id }) => id),
+    producedParticles: config.particles.filter(({ id }) => state.particles[id].gte(1)).map(({ id }) => id),
+  }
+}
+
+export type UniverseVisual = ReturnType<typeof buildUniverseVisual>
+export interface UniverseTransition {
+  from: Phase
+  to: Phase
+  source?: UniverseVisual
+}
+
 interface PurchaseSnapshot {
   canBuy: boolean
   cost: string
@@ -25,6 +48,7 @@ interface PurchaseSnapshot {
 }
 
 export interface UpgradeSnapshot extends PurchaseSnapshot {
+  charge: number
   id: UpgradeId
   name: string
   description: string
@@ -100,15 +124,21 @@ export function buildSnapshot(engine: GameEngine, { dev }: { dev: boolean }) {
     return { cost: f(cost), canBuy, shortfall: energy.lt(cost) ? '还需 ' + f(cost.sub(energy)) + ' ' + NAMES.units.energy : '' }
   }
 
+  function charge(cost: Decimal): number {
+    return cost.gt(0) ? energy.div(cost).max(0).min(1).toNumber() : 0
+  }
+
   function upgrade(id: 'gravity' | 'spacetimeCurvature' | 'strongForce' | 'inflation',
     maxLevel: number, description: string): UpgradeSnapshot {
     const action = id === 'spacetimeCurvature' ? 'curvature' : id
     const level = engine.getUpgradeLevel(action)
+    const cost = engine.getUpgradeCost(action)!
     return {
       id, name: NAMES.upgrades[id], description, level, maxLevel, maxed: engine.isUpgradeMaxed(action),
       unlocked: engine.isUpgradeUnlocked(action),
       lockReason: id === 'spacetimeCurvature' && phase === '0A' ? NAMES.upgrades.expansion + '后开放' : '当前阶段不可购买',
-      ...purchase(engine.getUpgradeCost(action)!, engine.canBuyUpgrade(action)),
+      ...purchase(cost, engine.canBuyUpgrade(action)),
+      charge: charge(cost),
     }
   }
 
@@ -178,6 +208,7 @@ export function buildSnapshot(engine: GameEngine, { dev }: { dev: boolean }) {
   }
 
   const first = groups.find(group => group.id === state.stats.firstCompletedGroup)
+  const expansionCost = D(phase0.expansionCost)
   return {
     stage: { ...phaseInfo, id: phase, progress, progressText, eventHint },
     resources: RESOURCES.map(def => ({
@@ -186,9 +217,9 @@ export function buildSnapshot(engine: GameEngine, { dev }: { dev: boolean }) {
     })),
     upgrades, theory, particles, particleGroups: groups,
     currentParticleGroup: phase === '0D' ? currentGroup?.id : undefined,
-    visual,
+    visual, universeVisual: buildUniverseVisual(engine),
     manual: {
-      expansion: purchase(D(phase0.expansionCost), engine.canStartExpansion()),
+      expansion: { ...purchase(expansionCost, engine.canStartExpansion()), charge: charge(expansionCost) },
       gravityRequired: !gravityUnlocked,
       canCondenseOne: engine.canCondenseStringMode(),
       singleCost: f(stringCost),

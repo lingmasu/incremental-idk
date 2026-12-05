@@ -14,6 +14,33 @@ dist-ssr
 /.verify/
 /stage0-preview/.review/
 
+# Local browser test outputs and Vite caches
+/.playwright/
+/.playwright-mcp/
+/.playwright-cache/
+/playwright-report/
+/test-results/
+/blob-report/
+/.vite/
+/.vite-temp/
+
+# Local secrets and environment overrides
+/.env
+/.env.*
+!/.env.example
+!/.env.*.example
+/.npmrc.local
+
+# Standalone art previews kept locally for future stages
+/ds-gemini-cinematic-preview/
+/gemini-cinematic-preview/
+/gemini-cinematic-preview-v2/
+/gemini-preview/
+/gemini-sol-cinematic-preview/
+/gemini-universe-original/
+/gemini-universe-unified-preview/
+/universe-fusion-preview/
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

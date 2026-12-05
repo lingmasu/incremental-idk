@@ -1,5 +1,6 @@
 import type { Decimals, GameConfig } from '../config'
 import { isDecimals } from '../config'
+import { DEFAULT_VISUAL_SETTINGS, normalizeVisualSettings, type VisualSettings } from '../config/visualSettings'
 import type { GameEngine } from './engine'
 import { createInitialState } from './initialState'
 import { settleOffline, type OfflineSummary } from './offline'
@@ -48,6 +49,7 @@ interface SettingsFile {
   autoSave: boolean
   decimals: Decimals
   updatedAt?: number
+  visual?: VisualSettings
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -68,6 +70,8 @@ export class SaveController {
 
   /** 全局小数位数 2/3/4 */
   decimals: Decimals
+  visual: VisualSettings
+  private settingsUpdatedAt: number | undefined
 
   /** 最近一次成功写入本地存档的时间戳；null 表示当前进度尚未写入 */
   lastSavedAt: number | null = null
@@ -93,6 +97,8 @@ export class SaveController {
     const settings = this.readSettings()
     this.autoSaveEnabled = settings.autoSave
     this.decimals = settings.decimals
+    this.visual = normalizeVisualSettings(settings.visual)
+    this.settingsUpdatedAt = settings.updatedAt
     this.engine.state.settings = { autoSave: settings.autoSave, decimals: settings.decimals }
     this.lastPersistAt = this.now()
   }
@@ -212,6 +218,12 @@ export class SaveController {
     this.persistSettings()
   }
 
+  setVisualSettings(visual: VisualSettings): void {
+    this.visual = normalizeVisualSettings(visual)
+    // Changing the picture must not affect which copy of gameplay settings wins on restore.
+    this.persistSettings(false)
+  }
+
   /** 硬重置：清空进度回到 0A，恢复默认设置并立即重写存档。 */
   hardReset(): SaveOutcome {
     const state = createInitialState(this.config)
@@ -225,6 +237,7 @@ export class SaveController {
     this.engine.loadState(state)
     this.engine.setSpeedMultiplier(1)
     this.applyStateSettings()
+    this.visual = { ...DEFAULT_VISUAL_SETTINGS }
     this.lastSavedAt = savedAt
     this.lastPersistAt = savedAt
     this.autoSaveErrorMessage = null
@@ -270,11 +283,13 @@ export class SaveController {
     this.decimals = this.engine.state.settings.decimals
   }
 
-  private persistSettings(): void {
+  private persistSettings(updateTimestamp = true): void {
+    if (updateTimestamp) this.settingsUpdatedAt = this.now()
     const settings: SettingsFile = {
       autoSave: this.autoSaveEnabled,
       decimals: this.decimals,
-      updatedAt: this.now(),
+      updatedAt: this.settingsUpdatedAt,
+      visual: this.visual,
     }
     try {
       this.storage.setItem(this.settingsKey, JSON.stringify(settings))
@@ -301,6 +316,7 @@ export class SaveController {
         autoSave: typeof parsed.autoSave === 'boolean' ? parsed.autoSave : true,
         decimals: isDecimals(parsed.decimals) ? parsed.decimals : 2,
         updatedAt: typeof parsed.updatedAt === 'number' && Number.isFinite(parsed.updatedAt) ? parsed.updatedAt : undefined,
+        visual: normalizeVisualSettings(parsed.visual),
       }
     } catch {
       return { autoSave: true, decimals: 2 }
